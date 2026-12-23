@@ -197,3 +197,20 @@ def test_secure_cookie_defaults_by_environment(monkeypatch, app_env: str, expect
     monkeypatch.setenv("APP_ENV", app_env)
 
     assert _secure_cookie() is expected
+
+
+@pytest.mark.parametrize(("path", "method", "header"), [
+    ("/api/v1/connections", "POST", "X-Step-Up-Code"),
+    ("/api/v1/admin/authorization/capabilities", "GET", "X-Request-ID"),
+])
+def test_browser_can_send_api_headers(path, method, header):
+    from app.main import web_origin
+
+    response = TestClient(app).options(path, headers={
+        "Origin": web_origin,
+        "Access-Control-Request-Method": method,
+        "Access-Control-Request-Headers": header,
+    })
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == web_origin
+    assert response.headers["access-control-allow-credentials"] == "true"

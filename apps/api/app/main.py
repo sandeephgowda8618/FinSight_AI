@@ -6,10 +6,26 @@ import os
 import secrets
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
-from uuid import UUID, uuid4
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.audit import record_auth_event
+from app.health import router as health_router
+from app.screens import build_screens
+from app.backtests import build_backtests
+from app.conversations import build_conversations
+from app.documents import build_documents
+from app.market import build_market
+from app.portfolios import build_portfolios
+from app.risk import build_risk
+from app.layouts import build_layouts
+from app.accounts import build_accounts
+from app.recovery import build_recovery
+from app.platform_api import build_router
+from app.request_logging import RequestLoggingMiddleware
 from app.throttle import (
     is_blocked,
     load_throttle_config,
@@ -58,6 +74,22 @@ from app.connection_repository import (
 load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
 app = FastAPI(title="FinSight AI API", version="0.2.0")
+app.include_router(health_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # FastAPI's default error includes rejected input, which can contain credentials.
+    return JSONResponse(status_code=422, content={"detail": [
+        {"type": item["type"], "loc": [item["loc"][0]] if item["loc"] else [], "msg": "Invalid input"}
+        for item in exc.errors()
+    ]})
+
+
+@app.exception_handler(psycopg.Error)
+@app.exception_handler(SecretStoreError)
+async def dependency_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": "Required service unavailable"})
 
 
 def _get_mfa_secret_store(request: Request) -> SecretStore:
@@ -69,42 +101,15 @@ def _get_mfa_secret_store(request: Request) -> SecretStore:
     return store
 
 
-
-
-@app.middleware("http")
-async def auth_correlation_middleware(request: Request, call_next):
-    """Return a correlation ID on authentication responses, including errors."""
-    if (
-        request.url.path not in {"/auth/login", "/auth/logout"}
-        and not request.url.path.startswith("/auth/sessions")
-        and not request.url.path.startswith("/auth/mfa")
-    ):
-        return await call_next(request)
-
-    supplied = request.headers.get("X-Correlation-ID", "").strip()
-    try:
-        correlation_id = UUID(supplied) if supplied else uuid4()
-    except ValueError:
-        from starlette.responses import JSONResponse
-
-        return JSONResponse(
-            status_code=400,
-            content={"detail": "Invalid X-Correlation-ID"},
-        )
-
-    request.state.auth_correlation_id = correlation_id
-    response = await call_next(request)
-    response.headers["X-Correlation-ID"] = str(correlation_id)
-    return response
-
-
+app.add_middleware(RequestLoggingMiddleware)
 web_origin = os.environ.get("WEB_ORIGIN", "http://localhost:3000")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[web_origin],
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE"],
-    allow_headers=["Content-Type", "X-Correlation-ID"],
+    allow_methods=["GET", "POST", "DELETE", "PATCH", "PUT"],
+    allow_headers=["X-Document-Name", "Content-Type", "X-Correlation-ID", "X-Step-Up-Code", "X-Request-ID", "Idempotency-Key"],
+    expose_headers=["Content-Disposition", "X-Correlation-ID", "X-Request-ID"],
 )
 
 SESSION_COOKIE = "finsight_session"
@@ -122,6 +127,11 @@ class UserView(BaseModel):
     email: str
     display_name: str
 
+
+class MFAChallengeView(BaseModel):
+    mfa_required: Literal[True]
+    challenge_token: str
+    expires_at: datetime
 
 
 class MFAVerifyRequest(BaseModel):
@@ -148,6 +158,8 @@ def _ttl_minutes() -> int:
 
 
 def _secure_cookie() -> bool:
+    if os.environ.get("APP_ENV", "").lower() == "production":
+        return True
     configured = os.environ.get("COOKIE_SECURE")
     if configured is not None:
         return configured.lower() in {"1", "true", "yes"}
@@ -161,25 +173,9 @@ def _check_origin(request: Request) -> None:
 
 
 def _auth_correlation_id(request: Request) -> UUID:
-    """Reuse the middleware's correlation ID, or create one if needed."""
-    existing = getattr(request.state, "auth_correlation_id", None)
-    if existing is not None:
-        return existing
-
-    supplied = request.headers.get("X-Correlation-ID", "").strip()
-    if supplied:
-        try:
-            correlation_id = UUID(supplied)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid X-Correlation-ID",
-            ) from exc
-    else:
-        correlation_id = uuid4()
-
-    request.state.auth_correlation_id = correlation_id
-    return correlation_id
+    if getattr(request.state, "invalid_correlation", False):
+        raise HTTPException(status_code=400, detail="Invalid X-Correlation-ID")
+    return request.state.auth_correlation_id
 
 
 def get_current_user(
@@ -232,11 +228,10 @@ def require_permission(permission_key: str):
     return dependency
 
 
-@app.post("/auth/login")
+@app.post("/auth/login", response_model=UserView | MFAChallengeView)
 def login(payload: LoginRequest, request: Request, response: Response):
     _check_origin(request)
     correlation_id = _auth_correlation_id(request)
-    response.headers["X-Correlation-ID"] = str(correlation_id)
     email = payload.email.strip().lower()
 
     try:
@@ -441,7 +436,6 @@ def verify_mfa_login(
     """FN-AUTH-006: Verify MFA challenge code and issue active user session."""
     _check_origin(request)
     correlation_id = _auth_correlation_id(request)
-    response.headers["X-Correlation-ID"] = str(correlation_id)
 
     try:
         store = _get_mfa_secret_store(request)
@@ -536,7 +530,7 @@ def enroll_mfa_factor(
 ) -> dict[str, Any]:
     """FN-AUTH-004: Initiate TOTP MFA factor enrollment for authenticated user."""
     _check_origin(request)
-    correlation_id = _auth_correlation_id(request)
+    _auth_correlation_id(request)
 
     try:
         store = _get_mfa_secret_store(request)
@@ -595,7 +589,7 @@ def activate_mfa_factor(
 ) -> dict[str, str]:
     """FN-AUTH-005: Activate a pending TOTP MFA factor using valid verification code."""
     _check_origin(request)
-    correlation_id = _auth_correlation_id(request)
+    _auth_correlation_id(request)
 
     try:
         activate_totp_factor(
@@ -639,7 +633,7 @@ def delete_mfa_factor(
 ) -> Response:
     """FN-AUTH-008: Revoke an MFA factor and delete its secret reference."""
     _check_origin(request)
-    correlation_id = _auth_correlation_id(request)
+    _auth_correlation_id(request)
 
     try:
         revoked = revoke_totp_factor(
@@ -668,7 +662,6 @@ def logout(
 ) -> Response:
     _check_origin(request)
     correlation_id = _auth_correlation_id(request)
-    response.headers['X-Correlation-ID'] = str(correlation_id)
 
     try:
         with connect() as conn:
@@ -730,7 +723,7 @@ def list_active_sessions(
     session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
 ) -> list[SessionView]:
     """FN-AUTH-002: List all active sessions for the authenticated user."""
-    correlation_id = _auth_correlation_id(request)
+    _auth_correlation_id(request)
     token_hash = token_digest(session_token) if session_token else None
     now = datetime.now(UTC)
 
@@ -768,7 +761,6 @@ def terminate_session(
     """FN-AUTH-003: Terminate an active user session and record audit event."""
     _check_origin(request)
     correlation_id = _auth_correlation_id(request)
-    response.headers["X-Correlation-ID"] = str(correlation_id)
     now = datetime.now(UTC)
     terminated = False
 
@@ -823,7 +815,9 @@ def platform_admin_capabilities(
 ) -> dict[str, Any]:
     """FN-AUTH-001: Return the authenticated caller's database-backed platform capabilities."""
 
-    supplied_request_id = request.headers.get("request_id", "").strip()
+    supplied_request_id = request.headers.get(
+        "X-Request-ID", request.headers.get("request_id", "")
+    ).strip()
     if supplied_request_id and (
         len(supplied_request_id) > 128
         or any(ord(char) < 32 or ord(char) == 127 for char in supplied_request_id)
@@ -831,7 +825,7 @@ def platform_admin_capabilities(
         raise HTTPException(status_code=400, detail="Invalid request_id")
 
     # Always issue a server-generated canonical request ID.
-    request_id = f"req_{secrets.token_urlsafe(12)}"
+    request_id = request.state.request_id
     correlation_id = supplied_request_id or request_id
     permissions = sorted(set(_authorized.get("permissions", [])))
     capabilities = (
@@ -872,7 +866,7 @@ class ConnectionCreateRequest(BaseModel):
     secret_payload: str | None = None
 
 
-def _verify_step_up_if_required(request: Request, user: CurrentUser, store: SecretStore) -> None:
+def _verify_step_up_if_required(request: Request, user: CurrentUser, store: SecretStore | None = None) -> None:
     """FN-BOUND-001: Enforce step-up authentication for sensitive operations when MFA is active."""
     with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
@@ -903,7 +897,7 @@ def _verify_step_up_if_required(request: Request, user: CurrentUser, store: Secr
             user_id=user["user_id"],
             factor_id=factor["mfa_factor_id"],
             supplied_code=step_up_code,
-            store=store,
+            store=store or _get_mfa_secret_store(request),
         )
         if not valid:
             raise HTTPException(
@@ -1013,17 +1007,17 @@ def delete_connection(
 
 @app.api_route(
     "/api/v1/trading/orders{path:path}",
-    methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "PUT"],
     include_in_schema=False,
 )
 @app.api_route(
     "/api/v1/orders{path:path}",
-    methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "PUT"],
     include_in_schema=False,
 )
 @app.api_route(
     "/orders{path:path}",
-    methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "PUT"],
     include_in_schema=False,
 )
 def reject_release_1_trading_orders(request: Request) -> None:
@@ -1032,3 +1026,17 @@ def reject_release_1_trading_orders(request: Request) -> None:
         status_code=403,
         detail="Release 1 boundary violation: live broker order execution is prohibited in this read-only release.",
     )
+
+
+app.include_router(build_router(get_current_user, _check_origin, _verify_step_up_if_required))
+app.include_router(build_accounts(get_current_user, _check_origin, _verify_step_up_if_required))
+app.include_router(build_recovery(get_current_user, _check_origin, _verify_step_up_if_required))
+
+app.include_router(build_layouts(get_current_user, _check_origin))
+app.include_router(build_market(get_current_user, _check_origin,_verify_step_up_if_required))
+app.include_router(build_portfolios(get_current_user, _check_origin))
+app.include_router(build_risk(get_current_user, _check_origin))
+app.include_router(build_documents(get_current_user, _check_origin))
+app.include_router(build_conversations(get_current_user, _check_origin))
+app.include_router(build_backtests(get_current_user, _check_origin))
+app.include_router(build_screens(get_current_user, _check_origin))

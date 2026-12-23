@@ -7,7 +7,6 @@ import argparse
 import base64
 import json
 import re
-import sys
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path

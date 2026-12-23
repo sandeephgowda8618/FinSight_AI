@@ -1,7 +1,5 @@
 import base64
-import os
 import stat
-from pathlib import Path
 
 import pytest
 

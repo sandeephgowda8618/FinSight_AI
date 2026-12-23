@@ -9,21 +9,17 @@ import json
 import os
 import re
 import shutil
-import sys
 import tarfile
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
 
-from scripts.generate_sbom import (
-    generate_cyclonedx_sbom,
-    parse_npm_package_lock,
-    parse_python_requirements_lock,
-)
+if __package__:
+    from .generate_sbom import generate_cyclonedx_sbom, parse_npm_package_lock, parse_python_requirements_lock
+else:
+    from generate_sbom import generate_cyclonedx_sbom, parse_npm_package_lock, parse_python_requirements_lock
 
 VERSION_PATTERN = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?\Z")
 SHA_PATTERN = re.compile(r"\A[0-9a-f]{40}\Z")
@@ -76,7 +72,8 @@ def package(
         payload = Path(temp_dir) / "finsight"
         frontend = payload / "frontend"
         shutil.copytree(frontend_dir, frontend, symlinks=True)
-        shutil.copytree(web_static, frontend / ".next/static", symlinks=True)
+        if not (frontend / ".next/static").exists():
+            shutil.copytree(web_static, frontend / ".next/static", symlinks=True)
 
         backend = payload / "backend"
         shutil.copytree(ROOT / "apps/api/app", backend / "app", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -88,7 +85,7 @@ def package(
             "version": version,
             "commit_sha": commit_sha,
             "frontend": {"runtime": "Node.js 22", "entrypoint": "node frontend/server.js"},
-            "backend": {"runtime": "Python 3.12", "entrypoint": "python -m uvicorn app.main:app"},
+            "backend": {"runtime": "Python 3.12", "entrypoint": "python -m uvicorn app.main:app --no-access-log"},
             "database_migrations": migrations_list,
             "dependency_inventory": {
                 "python_locked_packages": py_locked_count,

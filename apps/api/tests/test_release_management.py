@@ -6,7 +6,6 @@ import tarfile
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -84,6 +83,9 @@ def test_release_packaging_includes_sbom_changelog_and_all_migrations():
         fake_static.mkdir()
         (fake_static / "dummy.css").write_text("/* dummy */", encoding="utf-8")
 
+        # Standalone browser smoke may already have populated this directory.
+        (fake_frontend / ".next/static").mkdir(parents=True)
+        (fake_frontend / ".next/static/dummy.css").write_text("/* dummy */")
         out_dir = tmp_path / "dist"
         commit_sha = "0123456789abcdef0123456789abcdef01234567"
 
@@ -115,6 +117,9 @@ def test_release_packaging_includes_sbom_changelog_and_all_migrations():
                 assert meta_file is not None
                 meta = json.loads(meta_file.read().decode("utf-8"))
                 assert "0007_user_connections.sql" in meta["database_migrations"]
+                expected = sorted(path.name for path in (ROOT / "apps/api/migrations").glob("*.sql"))
+                assert meta["database_migrations"] == expected
+                assert all(f"finsight/backend/migrations/{name}" in names for name in expected)
                 assert meta["version"] == "0.1.0"
                 assert meta["commit_sha"] == commit_sha
                 assert "dependency_inventory" in meta

@@ -14,20 +14,20 @@ Implementation status and test status are distinct. Implementation uses IMPLEMEN
 
 ## Confirmed boundaries and release distinctions
 
-Current runtime has a Next.js sign-in page/runtime API-origin endpoint, FastAPI login/current-user/logout, PostgreSQL identity/session persistence through one versioned identity migration, and the CI/test/release-package workflow documented in docs/architecture/README.md. Password recovery, app-admin invitations, MFA, role administration, auth audit subsystem, health endpoint, uploads/RAG, market-data providers, analytics, workers, and broker order execution are absent.
+2026-12-20 update. The current runtime covers the scoped account, membership, dashboard, model settings and execution capabilities listed in [Sprint 1 API](../architecture/sprint-1-api.md). See [the review](sprint-1-review.md) for local verification and deployment dependencies.
 
 Release 1 remains read-only financial research; optional trading SQL is not applied. The four-sprint plan explicitly keeps FS-07-04 and FS-08-04 Release 2 only. Their labels must remain unchanged; sprint placement does not authorize Release 1 trading work.
 
 ## Traceability snapshot and limitations
 
-Read-only extraction found 399 FR/NFR IDs and 10 DIR rules. All 409 are represented. All 72 source aliases were matched to a live Jira key on 2026-10-19. Of 23 Sprint 1 aliases, 22 retain explicit SRS requirement IDs; FS-11-09/FIN-80 is a management/process story with no direct SRS ID and is recorded as such. 328 requirement rows have a story mapping from Jira descriptions or explicit Sprint 1 test-plan traceability; 81 do not. The Sprint 1 management inventory has 54 test cases; the separate execution register has 52 explicit rows. TC_ENV_001 and TC_ENV_002 have no execution row and remain at the source-plan default NOT RUN. 104 requirement rows have a supplied story- or requirement-linked Sprint 1 test; 305 have no linked test in the supplied inventory.
+Read-only extraction found 399 FR/NFR IDs and 10 DIR rules. All 409 are represented. All 72 source aliases were matched to a live Jira key on 2026-10-19. Of 23 Sprint 1 aliases, 22 retain explicit SRS requirement IDs; FS-11-09/FIN-80 is a management/process story with no direct SRS ID and is recorded as such. 328 requirement rows have a story mapping from Jira descriptions or explicit Sprint 1 test-plan traceability; 81 do not. The Sprint 1 management inventory has 54 test cases; all 54 have execution records, including blocked cases. 104 requirement rows have a supplied story- or requirement-linked Sprint 1 test; 305 have no linked test in the supplied inventory.
 
 The Jira project query also returned FIN-84 through FIN-87 without a source FS alias. They are not silently mapped. The FS-11-01 estimate mismatch remains: detailed backlog 3 points, four-sprint plan/live Jira 2 points. No Jira or source-file changes were made.
 
 ## Open requirement and catalog questions
 
 1. Unmapped SRS scope (Q-009): 81 requirements lack a direct mapping in either Jira issue descriptions or the Sprint 1 test-plan links. The matrix does not infer whether they are omitted stories, non-MVP, or future scope. Product owner must identify MVP/Release 1 requirements, deferred requirements and release labels, and whether new/amended stories and tests are needed. No Jira changes pending approval.
-2. Password recovery and onboarding: FR-P1-03 and FR-P1-04 remain required with incomplete implementation. A local operator CLI exists; no app invitation workflow exists. These are not approved scope reductions.
+2. Onboarding and recovery are implemented with approved administrative control and local test mail. Production SMTP and operator ownership are deployment prerequisites.
 3. Deployment requirements: deployed HTTPS/cookie verification and production migration ownership need a selected deployment target and named owner.
 4. Jira catalog mismatch (Q-010): FIN-84–FIN-87 have no source alias. Confirm supplemental issue status or provide approved mappings; do not infer aliases.
 5. Planning estimate mismatch: preserve current values until resolved through normal project planning.
