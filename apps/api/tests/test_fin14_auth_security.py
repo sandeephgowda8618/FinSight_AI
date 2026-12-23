@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import time
 from uuid import UUID, uuid4
 
@@ -16,7 +15,6 @@ def test_successful_login_is_audited_without_secrets(monkeypatch):
     monkeypatch.setenv("AUTH_THROTTLE_SECRET", "integration-test-secret-material-32-bytes")
     email = f"{uuid4().hex}@example.com"
     password = "Synthetic-FIN14-Password-Only"
-    correlation = None
 
     with connect() as conn, conn.cursor() as cur:
         cur.execute(
@@ -72,7 +70,6 @@ def test_failed_login_is_audited_and_repeated_failures_are_blocked(monkeypatch):
 
     email = f"{uuid4().hex}@example.com"
     password = "Synthetic-FIN14-Password-Only"
-    test_started_at = datetime.now(UTC)
     ip_key = make_throttle_key(
         b"integration-test-secret-material-32-bytes",
         "ip",

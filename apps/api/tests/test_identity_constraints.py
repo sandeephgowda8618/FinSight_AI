@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.auth import new_session_token, session_expiry
 from app.database import connect
-from app.main import SESSION_COOKIE, app, require_permission
+from app.main import SESSION_COOKIE, app
 
 
 def test_identity_schema_rejects_duplicate_email_and_cascades_sessions():
@@ -83,24 +83,25 @@ def test_platform_permission_is_resolved_from_database_role_and_session():
                 "/api/v1/admin/authorization/capabilities",
                 cookies={SESSION_COOKIE: tokens[0]},
             )
-            #₹ The request_id header is optional, but if supplied it must be validated and preserved as the correlation_id.
-            correlated = client.get(
-                "/api/v1/admin/authorization/capabilities",
-                cookies={SESSION_COOKIE: tokens[0]},
-                headers={"request_id": "client-correlation-123"},
-            )
-            assert correlated.status_code == 200
-            correlated_body = correlated.json()
-            assert correlated_body["request_id"].startswith("req_")
-            assert correlated_body["request_id"] != "client-correlation-123"
-            assert correlated_body["correlation_id"] == "client-correlation-123"
+            for header in ("X-Request-ID", "request_id"):
+                correlated = client.get(
+                    "/api/v1/admin/authorization/capabilities",
+                    cookies={SESSION_COOKIE: tokens[0]},
+                    headers={header: "client-correlation-123"},
+                )
+                assert correlated.status_code == 200
+                correlated_body = correlated.json()
+                assert correlated_body["request_id"] == correlated.headers["X-Request-ID"]
+                assert correlated_body["request_id"].startswith("req_")
+                assert correlated_body["request_id"] != "client-correlation-123"
+                assert correlated_body["correlation_id"] == "client-correlation-123"
 
-            malformed = client.get(
-                "/api/v1/admin/authorization/capabilities",
-                cookies={SESSION_COOKIE: tokens[0]},
-                headers={"request_id": "x" * 129},
-            )
-            assert malformed.status_code == 400
+                malformed = client.get(
+                    "/api/v1/admin/authorization/capabilities",
+                    cookies={SESSION_COOKIE: tokens[0]},
+                    headers={header: "x" * 129},
+                )
+                assert malformed.status_code == 400
 
             # The platform-admin user should be allowed to inspect the authorization policy.
             assert allowed.status_code == 200
@@ -281,39 +282,3 @@ def test_platform_role_revocation_takes_effect_on_next_request():
     finally:
         with connect() as conn, conn.cursor() as cur:
             cur.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
-
-
-# def test_capabilities_request_id_is_canonical_and_correlation_is_preserved():
-#     with connect() as conn, conn.cursor() as cur:
-#         cur.execute(
-#         """
-#         SELECT u.user_id, s.refresh_token_hash
-#         FROM users u
-#         JOIN roles r ON r.role_id = u.platform_role_id
-#         JOIN role_permissions rp ON rp.role_id = r.role_id
-#         JOIN permissions p ON p.permission_id = rp.permission_id
-#         JOIN auth_sessions s ON s.user_id = u.user_id
-#         WHERE r.role_key = 'platform_admin'
-#         AND p.permission_key = 'platform.admin'
-#         AND s.revoked_at IS NULL
-#         AND s.expires_at > now()
-#         LIMIT 1
-#         """
-#         )
-#     row = cur.fetchone()
-
-#     if row is None:
-#         pytest.skip("No active platform-admin test session is available")
-
-#     # The database stores only the token digest, so use a dedicated test
-#     # session instead of attempting to recover an existing session token.
-#     pytest.skip("Use the dedicated-session integration fixture for this assertion")
-
-# def test_capabilities_rejects_malformed_request_id():
-#     # Authentication runs before the endpoint validates its header.
-#     # An unauthenticated request must not be mistaken for a header-validation test.
-#     response = TestClient(app).get(
-#     "/api/v1/admin/authorization/capabilities",
-#     headers={"request_id": "x" * 129},
-#     )
-#     assert response.status_code == 401

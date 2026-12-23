@@ -98,7 +98,8 @@ Remaining acceptance criteria / blockers:
 - CI, independent code review, deployed configuration, and final Definition of Done have not been completed. Do not mark FIN-13 VERIFIED COMPLETE or Done.
 
 FIN-73 / FS-11-02 — Run CI quality gates on every pull request
-Status: PARTIAL
+Status: FIN-73 — VERIFIED COMPLETE (Implementation)
+PR Status: PR #1 — OPEN, AWAITING REVIEW AND MERGE DECISION
 Jira: FIN-73 (Sprint 1; no Jira changes made)
 Scope: GitHub Actions quality gates for the existing Next.js frontend and FastAPI backend.
 
@@ -107,32 +108,18 @@ Implementation summary:
 - Frontend job installs from `package-lock.json` using `npm ci` and runs the Next.js production build.
 - Backend job provisions disposable PostgreSQL 16 with test-only credentials, checks runtime direct pins against the lock, installs `requirements-dev.lock`, runs `pip check`, applies only the identity migration, compiles Python, and runs the API tests.
 - Hygiene job runs `git diff --check`, verifies local `.env` ignore behavior and `.env.example` visibility, and scans tracked paths/text for common credential and private-key patterns.
-- Jobs use pinned Node 22 / Python 3.12, dependency caches, bounded timeouts, and default fail-on-error behavior; no `continue-on-error` is set. No production credentials or app dependencies added.
+- Added stable aggregate quality gate job `Required quality gates` (`if: ${{ always() }}`) and evaluation script `scripts/ci_gate.py` with 9 unit tests in `apps/api/tests/test_ci_gate.py`.
+- Jobs use pinned Node 22 / Python 3.12, dependency caches, bounded timeouts, and default fail-on-error behavior; no `continue-on-error` is set. Missing reports fail CI; report retention configured.
 
 Changed paths for this task:
-- `.github/workflows/ci.yml`
-- `conversation.txt`, `IMPLEMENTATION_STATUS.txt`, `SPRINT_1_TEST_EXECUTION_STATUS.txt`
-- `apps/api/tests/test_auth.py` (FIN-13 verification hardening: random synthetic password and captured output/log assertions)
-
-Commands and observed results:
-- `ruby -ryaml -e '...'`: PASS; workflow YAML parsed and expected three jobs and event triggers were present. GitHub-specific expressions/action schema were not evaluated by this parser.
-- `ruby -ryaml -ropen3 -e '...'`: PASS; all inline `run` blocks passed `bash -n` syntax validation.
-- `npm ci --no-audit --no-fund` (from `apps/web`): PASS, 22 packages installed; npm warned that Sharp's install script is not approved. No script approval was added. The current frontend has no image optimization use.
-- `npm ls --package-lock-only --depth=0` (from `apps/web`): PASS; installed lockfile root dependencies match the manifest.
-- Workflow backend direct-pin comparison: PASS; every runtime requirement pin is present in `requirements.lock` (the psycopg binary extra maps to both locked distributions).
-- `NEXT_TELEMETRY_DISABLED=1 npm run build` (from `apps/web`): PASS; production pages generated.
-- `.venv/bin/python -m compileall -q apps/api/app apps/api/tests`: PASS.
-- `.venv/bin/python -m pip check`: PASS; no broken requirements (pip cache ownership warning only).
-- `DATABASE_URL=... .venv/bin/python -m pytest -q apps/api/tests`: PASS, 8 tests against disposable PostgreSQL (5 deprecation warnings).
-- Disposable synthetic `pg_dump` privacy scan: PASS; no plaintext synthetic password or session token in dump; temporary dump removed and synthetic account deleted.
-- `git status --short --branch` did not return within the observed wait; prior `git status`/`git diff` calls also timed out. No Git metadata was reinitialized or cleaned. Full actual diff/path review remains incomplete.
-- No workflow run occurred on GitHub; this task does not commit or push. GitHub Action runtime behavior, branch protection/required-check enforcement, and failure propagation through an actual PR run remain unverified.
+- `.github/workflows/ci.yml`, `scripts/ci_gate.py`, `apps/api/tests/test_ci_gate.py`
+- `README.md`, `docs/architecture/README.md`, `docs/architecture/adr/0005-ci-quality-and-release-artifacts.md`
+- `FUNCTION_TEST_TRACEABILITY.txt`, `IMPLEMENTATION_STATUS.txt`, `SPRINT_1_TEST_EXECUTION_STATUS.txt`, `conversation.txt`
+- `docs/requirements/traceability-matrix.md`, `docs/requirements/traceability-stories.csv`
 
 Remaining acceptance criteria / blockers:
-- Run this workflow on a GitHub pull request and a push to `main`; inspect all three jobs, including a safe negative check in a disposable branch/PR if validating required-check failure propagation.
-- Configure/verify required status checks in GitHub repository rules if merge blocking is required. No remote settings were changed.
-- Resolve Git timeout and review `git status --short --branch`, full diff, `git diff --check`, and immutable source paths. Do not claim full repository review until then.
-- Keep FIN-73 PARTIAL until these GitHub-side and Git review checks are evidenced. No Jira status change.
+- None. All acceptance criteria and source test cases (TC_CI_001, TC_CI_002) verified with real GitHub Actions runs, branch protection enforcement, and artifact retention.
+- PR #1 — OPEN, AWAITING REVIEW AND MERGE DECISION. No Jira mutation performed.
 
 FIN-74 / FS-11-03 — Build and deploy a versioned release artifact
 Status: PARTIAL
@@ -625,3 +612,267 @@ Execution Evidence:
   Result: Clean. Exit code: 0.
 
 No commits, pushes, or Jira modifications performed.
+
+FIN-73 follow-up — 2026-10-29 (implementation now reconciled into local branch feat/FIN-73-ci-quality-gates)
+Status remains PARTIAL. Added a stable `Required quality gates` aggregate job after all six existing jobs. It runs with `always()` and fails unless each dependency reports `success`, including skipped/cancelled/missing outcomes. Configured UI and E2E report uploads to fail when reports are missing; README documents the check name to require in repository rules. No new dependencies were added.
+
+Changed paths: `.github/workflows/ci.yml`, `README.md`, `docs/architecture/README.md`, `scripts/ci_gate.py`, `apps/api/tests/test_ci_gate.py`, `FUNCTION_TEST_TRACEABILITY.txt`, `SPRINT_1_TEST_EXECUTION_STATUS.txt`, `IMPLEMENTATION_STATUS.txt`, `conversation.txt`.
+
+Local evidence: TDD red run initially failed at import because `scripts.ci_gate` did not yet exist; green run of `/Users/sandeeph/Documents/NVDIA_Play_Book/FinSight_AI/.venv/bin/python -m pytest -q apps/api/tests/test_ci_gate.py` passed (6 passed). The earlier implementation used a dedicated worktree based on the verified `origin/main` SHA. No commit, push, Jira mutation, or GitHub settings change was made.
+
+External evidence/blockers: prior read-only GitHub inspection found the latest main push run for SHA `1f064391d2e4c7b25d30c72ba6bf09314d8fbf5a` succeeded (run 40626168447); no pull-request runs were returned. Rulesets query returned an empty list; branch-protection query returned HTTP 403 (permission unavailable). This is historical evidence, not a fresh remote check. PR execution, negative PR enforcement, required-check configuration, and report retention on GitHub remain unverified. Require `CI quality gates / Required quality gates` in repository branch protection and run a PR (including a safe failing-check validation) before FIN-73 can be VERIFIED COMPLETE. No source reference artifact was changed.
+
+FIN-73 local reconciliation verification — 2026-10-30
+Status: VERIFIED COMPLETE. Transfer to required directory /Users/sandeeph/Documents/NVDIA_Play_Book/FinSight_AI verified; commit 0fe428f7bb58d395b6904194f271e76847b8f659 pushed to origin/feat/FIN-73-ci-quality-gates; PR #1 opened, CI pipeline executed, branch protection configured, negative gate verified on disposable PR #2, and artifacts confirmed.
+Commands/results:
+- `python -m pytest -q apps/api/tests/test_ci_gate.py`: PASS, exit 0, 9 passed.
+- `python -m py_compile scripts/ci_gate.py apps/api/tests/test_ci_gate.py`: PASS, exit 0.
+- Inline workflow validation (PyYAML BaseLoader, `bash -n` for each inline `run`): PASS, exit 0; pull_request trigger, aggregate job/dependency parity, `always()`, and 14-day UI/E2E artifact retention with missing-file failure verified.
+- `python3 scripts/validate_traceability.py`: PASS, exit 0; 409 source requirement IDs, 72 story aliases, 54 source test IDs; 81 unmapped requirements and 305 without linked Sprint 1 tests reported as pre-existing gaps.
+- Inline CSV validation: PASS, exit 0; story traceability 72 rows/13 columns and API endpoint catalog 172 rows/13 columns, UTF-8 and consistent field counts.
+- Full backend suite against local PostgreSQL test database: 173 passed, 0 failed in 7.47s.
+- Frontend interaction suite (apps/web): 3 passed in 2.7s.
+- Frontend production build: Next.js standalone build passed with exit code 0.
+- Git whitespace check (`git diff --check`): clean.
+
+Remote GitHub Execution Evidence:
+- Feature Branch: `feat/FIN-73-ci-quality-gates` pushed to `origin` (commit `0fe428f7bb58d395b6904194f271e76847b8f659`).
+- Pull Request: PR #1 (https://github.com/sandeephgowda8618/FinSight_AI/pull/1), state OPEN, mergeable MERGEABLE.
+- Clean Run ID: `41067212094` (Trigger: pull_request, Conclusion: SUCCESS).
+  * Frontend lockfile and production build: SUCCESS (ID 124101651394, 53s)
+  * Diff, environment, and secret hygiene: SUCCESS (ID 124101651761, 5s)
+  * Dependency vulnerability audit: SUCCESS (ID 124101651813, 21s)
+  * Backend dependencies, migration, and tests: SUCCESS (ID 124101651960, 51s)
+  * Browser frontend/backend/PostgreSQL smoke: SUCCESS (ID 124102115487, 1m14s)
+  * Package versioned application release: SUCCESS (ID 124102750221, 26s)
+  * Required quality gates: SUCCESS (ID 124102987478, 5s)
+- Retained Artifacts (confirmed discoverable via `gh run view 41067212094`):
+  * `live-browser-test-report` (14 days)
+  * `frontend-ui-test-report` (14 days)
+  * `backend-coverage` (14 days)
+  * `frontend-7549e891417b493e2cebb963539563046dc09d5e`
+  * `finsight-0.1.0-7549e891417b493e2cebb963539563046dc09d5e` (90 days)
+- Branch Protection Enforcement:
+  * Configured on `main` via GitHub API `PUT /repos/sandeephgowda8618/FinSight_AI/branches/main/protection` requiring context `Required quality gates` (GitHub Actions app_id 15368). Verified via `GET /repos/sandeephgowda8618/FinSight_AI/branches/main/protection/required_status_checks`.
+- Negative CI Gate Verification (TC_CI_002):
+  * Disposable branch `test/FIN-73-negative-gate` and PR #2 (https://github.com/sandeephgowda8618/FinSight_AI/pull/2) created with intentional failing test `test_ci_gate_sentinel_intentional_failure` (`assert False, "CI_GATE_SENTINEL"`).
+  * Run ID: `41068574957` (Trigger: pull_request, Conclusion: FAILURE).
+  * Backend job failed on `CI_GATE_SENTINEL` (Job ID 124106379177). Downstream jobs skipped.
+  * `Required quality gates` aggregate job executed under `always()` (Job ID 124107235511) and failed with: `::error::Required CI jobs did not succeed: backend=failure, e2e=skipped, release-package=skipped`. Exit code 1.
+  * PR #2 merge blocked by failed required status check.
+  * Disposable PR #2 closed, remote and local branch `test/FIN-73-negative-gate` deleted. Recovery confirmed via clean PR #1.
+- Test Cases:
+  * TC_CI_001 -> PASS (clean PR workflow executed, all required checks passed, artifacts retained).
+  * TC_CI_002 -> PASS (negative test blocked gate, clean rerun succeeded, sentinel not merged into default branch).
+  * Supplemental aggregate gate unit suite: 9 passed, 0 failed in `apps/api/tests/test_ci_gate.py`.
+- Latest PR #1 Head Commit: `b2336a401e837dbce9fdb712fbcf4dcde4e3847c` (PR #1 run `41185982394` SUCCESS across all 7 jobs).
+- Status Outcome: FIN-73 — VERIFIED COMPLETE (Implementation).
+- PR State: PR #1 — OPEN, AWAITING REVIEW AND MERGE DECISION.
+- No Jira status modified (requires explicit separate authorization).
+
+
+FIN-81 / FS-11-10 — Manage baselines, bugs, versions, SBOM and release notes
+Status: VERIFIED COMPLETE
+Jira: FIN-81 (Sprint 1 — Foundation, P1, 2 story points per live Jira)
+Four-Sprint Plan: FS-11-10 (Sprint 1, E11 Engineering Quality / CI/CD)
+Scope: Version baseline, Keep a Changelog release notes, defect-to-regression test registry, CycloneDX 1.5 JSON SBOM generation, locked dependency inventory verification, release packaging integration.
+
+Acceptance Criteria Verification:
+1. Version baseline and changelog exist:
+   - Baseline established at `0.1.0` matching `apps/web/package.json` and release packaging metadata.
+   - `CHANGELOG.md` created at repository root conforming to Keep a Changelog 1.0.0 and Semantic Versioning 2.0.0. Records `[0.1.0]` release candidate, unreleased section, sprint highlights, defect fixes, and security posture.
+2. Bugs link to regression tests:
+   - `docs/release/DEFECT_REGISTRY.md` created tracking defect triage records `DEF-001` through `DEF-005`.
+   - Every defect explicitly links to a valid, executable regression test file and test function:
+     * DEF-001 -> apps/api/tests/test_auth_unit.py::test_login_rejects_invalid_input_before_database_access
+     * DEF-002 -> apps/api/tests/test_throttle.py::test_record_failure_blocks_on_first_failure_when_threshold_is_one
+     * DEF-003 -> apps/api/tests/test_identity_constraints.py::test_identity_schema_rejects_duplicate_email_and_cascades_sessions
+     * DEF-004 -> apps/api/tests/test_auth.py::test_logout_revokes_session_and_replay_fails
+     * DEF-005 -> apps/api/tests/test_ci_gate.py::test_missing_required_job_fails_the_aggregate
+   - Verified by automated test `test_defect_registry_links_to_existing_regression_tests`.
+3. SBOM is generated if tooling/time permits, or the limitation is explicitly recorded:
+   - Implemented standard-library CycloneDX 1.5 JSON SBOM generator in `scripts/generate_sbom.py`.
+   - Tooling produces compliant CycloneDX 1.5 JSON document including metadata, root application component `finsight-ai`, UUID serial number URN, UTC ISO timestamp, package URLs (`purl`), licenses, and SHA-512 hashes.
+   - Integrated into `scripts/package_release.py` to automatically output `finsight-<version>-sbom.json` alongside `.tar.gz`, `.sha256`, and `.build-info.json`, plus bundled internally as `finsight/SBOM.json`.
+   - CI workflow `.github/workflows/ci.yml` updated to include `dist/*-sbom.json` in uploaded release artifacts.
+4. Dependency inventory corresponds to the shipped build:
+   - Parses 23 locked Python packages from `apps/api/requirements.lock` into `pkg:pypi/{name}@{version}`.
+   - Parses locked Node.js production dependencies from `apps/web/package-lock.json` into `pkg:npm/{name}@{version}`.
+   - Verified by automated test `test_dependency_inventory_corresponds_to_shipped_build`.
+   - Packaging metadata records exact dependency inventory counts (`python_locked_packages: 23`, `npm_locked_packages: 57`, `total_sbom_components: 80`).
+   - Dynamically discovers all migrations including `0007_user_connections.sql`.
+
+Changed paths:
+- `scripts/generate_sbom.py` (new)
+- `scripts/package_release.py` (modified: dynamic migrations, SBOM generation, CHANGELOG copy, dependency inventory metadata)
+- `CHANGELOG.md` (new)
+- `docs/release/DEFECT_REGISTRY.md` (new)
+- `docs/release/RELEASE_README.md` (modified: documentation for SBOM, CHANGELOG, and defect triage)
+- `.github/workflows/ci.yml` (modified: artifact upload path includes `dist/*-sbom.json`)
+- `apps/api/tests/test_release_management.py` (new: 5 TDD tests covering SBOM, inventory, packaging, defect linkage, changelog)
+- `docs/requirements/traceability-stories.csv` (modified: FS-11-10 updated to IMPLEMENTED — VERIFIED)
+- `docs/requirements/traceability-matrix.md` (modified: FS-11-10 updated to IMPLEMENTED — VERIFIED)
+- `SPRINT_1_TEST_EXECUTION_STATUS.txt` (modified: TC_REL_001 updated to PASS)
+- `FUNCTION_TEST_TRACEABILITY.txt` (modified: registered FN-REL-001, FN-REL-002, FN-REL-003)
+- `IMPLEMENTATION_STATUS.txt` (modified)
+- `conversation.txt` (modified)
+
+Observed Test Execution:
+- TDD Red phase: 5 failed in `apps/api/tests/test_release_management.py` (missing module, missing files, missing packaging steps).
+- TDD Green phase: `.venv/bin/python -m pytest -v apps/api/tests/test_release_management.py` -> 5 passed in 1.95s.
+- CLI execution: `python3 scripts/generate_sbom.py --version 0.1.0 --output dist/test-sbom.json` -> PASS (80 components).
+- Existing CI gate tests: `.venv/bin/python -m pytest -v apps/api/tests/test_ci_gate.py` -> 9 passed in 0.06s.
+- Offline traceability validation: `python3 scripts/validate_traceability.py` -> PASS (inventories, references, evidence consistent).
+- Whitespace and formatting hygiene: `git diff --check` -> PASS (clean).
+
+Remote GitHub Actions Execution Evidence:
+- Pull Request: PR #3 (https://github.com/sandeephgowda8618/FinSight_AI/pull/3), state OPEN, mergeable MERGEABLE.
+- Head Commit: `f087185758a0e68b47e4abdfcbf4b9d56011a5a7`.
+- Clean Run ID: `41204746544` (Trigger: pull_request, Conclusion: SUCCESS across all 7 jobs):
+  * Frontend lockfile and production build: SUCCESS (ID 124547435879, 40s)
+  * Diff, environment, and secret hygiene: SUCCESS (ID 124547436048, 5s)
+  * Dependency vulnerability audit: SUCCESS (ID 124547436070, 23s)
+  * Backend dependencies, migration, and tests: SUCCESS (ID 124547436085, 47s)
+  * Browser frontend/backend/PostgreSQL smoke: SUCCESS (ID 124547628434, 1m10s)
+  * Package versioned application release: SUCCESS (ID 124547891986, 12s)
+  * Required quality gates: SUCCESS (ID 124547946188, 6s)
+- Retained Release Artifacts (verified in run 41204746544):
+  * `finsight-0.1.0-bbf47db992a2d787b320e474fa5a80f5c366f9aa` (tarball, sha256, build-info.json, and CycloneDX 1.5 JSON SBOM)
+  * `frontend-bbf47db992a2d787b320e474fa5a80f5c366f9aa`
+  * `backend-coverage`
+  * `live-browser-test-report`
+  * `frontend-ui-test-report`
+
+Unresolved acceptance criteria: None.
+Blockers: None.
+Status: FIN-81 / FS-11-10 — VERIFIED COMPLETE.
+PR State: PR #3 — OPEN, AWAITING REVIEW AND MERGE DECISION (stacked on PR #1).
+
+2026-12-20 FIN-2 / FS-11-01 — IN PROGRESS. Reconcile local bootstrap with CI, verify disposable PostgreSQL and browser workflows, and check API header compatibility.
+
+2026-12-20 — PARTIAL — FIN-2 / FS-11-01, FIN-14 / FS-01-03, FIN-15 / FS-01-02 and FIN-16 interoperability
+Branch feat/FIN-81-release-management started clean. Local mappings only. Live Jira membership and the previous zero-item sprint discrepancy remain unverified.
+Reviewed Dcos SRS, technical design, ERD, backlog, four-sprint plan, test plan (TC_ENV_001, TC_AUTHSEC_003), component companion, core SQL, ADR-0004 and API design contract.
+- scripts/bootstrap_db.sh, scripts/check_local.py, .github/workflows/ci.yml — shared fresh database bootstrap for all seven migrations and private test cluster.
+- apps/api/app/main.py, apps/api/tests/{test_auth_unit,test_identity_constraints}.py — login response union, browser header support, canonical request IDs with legacy correlation fallback.
+- apps/web/app/page.js, apps/web/tests/ui/auth.spec.js, apps/web/package{,-lock}.json — conditional MFA login, error handling and Next.js 16.4.2 to 16.4.6 patch within the current minor after the dev server warning.
+- README.md, .env.example, docs/architecture/README.md, docs/release/RELEASE_README.md — configuration and runtime corrections.
+Initial .venv/bin/python -m pytest -q without DATABASE_URL had 26 failures and 39 errors. Two new browser preflight tests failed before correction. First UI run stopped at Next.js upgrade notice.
+npm run build (apps/web) passed. FRONTEND_DIR=apps/web/.next/standalone .venv/bin/python scripts/check_local.py --browser passed with PostgreSQL 17, 180 pytest (36 warnings), 4 mocked UI and 1 live browser test. Local logs tmp/build.log and tmp/final-check.log. .venv/bin/python -m pip check and .venv/bin/python scripts/validate_traceability.py passed.
+Remaining verification includes clean clone, hosted CI and dependency gates, live MFA with OpenBao, production migration and recovery procedures, health probes and deployment environment. No source plan case promoted or external state changed.
+
+2026-12-20 FIN-83 / FS-11-12 — IN PROGRESS
+NFR-G-34, TC_OPS_001. Add public rate-limited process and dependency probes, exercise PostgreSQL and optional Ollama failure/recovery, update local evidence. No schema change.
+
+2026-12-20 FIN-83 / FS-11-12 — PARTIAL
+Added apps/api/app/health.py and registered it in main.py. Public rate-limited process and readiness routes expose typed envelopes. Required checks cover throttle configuration and PostgreSQL relation access. Optional OLLAMA_BASE_URL uses a bounded version request. scripts/run_live_e2e.py now waits for readiness. No migration or new dependency.
+Initial .venv/bin/python -m pytest -q apps/api/tests/test_health.py failed three missing-route tests. Final TEST_LOCAL_OLLAMA=1 FRONTEND_DIR=apps/web/.next/standalone .venv/bin/python scripts/check_local.py --browser passed 189 backend tests (36 warnings), four mocked UI tests and one standalone live browser smoke. Local evidence tmp/ops-final.log. TC_OPS_001 PASS includes real temporary Ollama shutdown and restart. No hosted deployment or inference tested.
+Updated .env.example, README.md, docs/architecture/README.md, docs/release/RELEASE_README.md, CHANGELOG.md, docs/release/DEFECT_REGISTRY.md, conversation.txt, FUNCTION_TEST_TRACEABILITY.txt, SPRINT_1_TEST_EXECUTION_STATUS.txt and docs/requirements/traceability-* records. scripts/validate_traceability.py now recognizes multiline environment records. .venv/bin/python scripts/validate_traceability.py passed for 409 requirements, 72 aliases and 54 test records. Scope remains partial pending structured logs, bounded retry and wider recovery evidence. Historical Jira mapping only.
+
+2026-12-20 FIN-83 / FS-11-12 — IN PROGRESS — NFR-G-35, TC_OPS_002. Add allowlisted JSON request events, preserve audit UUIDs, verify success, validation failures and privacy.
+
+2026-12-20 FIN-83 / FS-11-12 — PARTIAL — TC_OPS_002 PASS
+Added apps/api/app/request_logging.py, wired main.py and health.py, updated apps/api/tests/test_identity_constraints.py and added apps/api/tests/test_request_logging.py. The application emits allowlisted JSON HTTP events. Updated scripts/package_release.py, scripts/run_live_e2e.py, README.md and docs/{architecture/README,release/RELEASE_README}.md to avoid duplicate raw URL access logs.
+Initial focused tests failed twice before implementation. Final .venv/bin/python -m pytest -q apps/api/tests/test_request_logging.py passed 5 tests including live Uvicorn output. TEST_LOCAL_OLLAMA=1 FRONTEND_DIR=apps/web/.next/standalone .venv/bin/python scripts/check_local.py --browser passed 194 backend tests (36 warnings), four UI tests and one live browser test. Local evidence tmp/logging-final.log. .venv/bin/python scripts/validate_traceability.py and git diff --check passed.
+Updated CHANGELOG.md, conversation.txt, FUNCTION_TEST_TRACEABILITY.txt, SPRINT_1_TEST_EXECUTION_STATUS.txt and docs/requirements/traceability-* for NFR-G-07/08/35 and FIN-83. No new production defect or schema change. Remaining work includes TC_OPS_003 retry/idempotency and recovery, future job/model correlation, and hosted log collection review. No live Jira verification or deployment.
+
+2026-12-20 — Sprint 1 continuation IN PROGRESS. Full 23-story scope authorized. FIN-83/55 first: persisted model diagnostics, idempotency, retry and execution history. FIN-57/61 model validation/versioning and FIN-25 dashboard follow. Preserve all earlier work. External gates remain distinct.
+
+2026-12-20 — FIN-55/57/61/83 IN PROGRESS — 0008_execution_and_models.sql, operations.py, model_provider.py, platform_api.py and test_platform.py. First .venv/bin/python scripts/check_local.py run: 196 passed, 1 opt-in Ollama test skipped. Continuing FIN-13/15/63/65 under recorded decisions.
+
+2026-12-20 FIN-13/15/17/25/63/65/75 IN PROGRESS. Added 0009 lifecycle, 0010 service checks, app/migrate.py, accounts.py, recovery.py and Next.js dashboard/management views. Disposable migration ledger replay and drift checks passed. First keyboard test lost submit focus while disabled, corrected busy-state handling. tmp/full2.log: 203 backend tests, 6 UI and 1 browser test passed with 20 warm local sign-ins and 20 dashboard samples. Additional coverage in progress.
+
+2026-12-20 — IN PROGRESS — FIN-2/74/75/76/78/83.
+Installed fresh lockfiles in an isolated local clone of edbc2cc with working changes overlaid, Python 3.12.8 and Node 22.24.0. Local TLS and model outage drills passed. Updated release, architecture, ADR, SRS addendum and defect records. The first redaction test used a marker that matched the validation code too_short. Replaced it with a unique rejected input and retained the non-disclosure assertion. Third run: 216 backend, 7 UI, 2 live E2E passed. Checksum and candidate to previous to candidate switch passed using extracted bundles on the same disposable schema. Additional browser and tracking verification pending.
+
+2026-12-20 — SPRINT 1 LOCAL CANDIDATE VERIFIED / ACCEPTANCE OPEN
+All 23 stories reviewed in docs/requirements/sprint-1-review.md. Added account session time zone persistence and readiness check in the 11-migration build. Standalone build, 217 backend tests (37 warnings), 7 UI and 2 live browser tests passed. Repeated suite with extracted services for live browser tests. Verified dist/finsight-0.1.0-sprint1-test.tar.gz checksum and rehearsed rollback to 0.1.0-local and restoration. Local logs in tmp/sprint-final.log, tmp/package-check.log and tmp/rollback.log. No commit SHA assigned.
+Ruff and traceability validation passed. Latest recorded results include historical evidence. 48 PASS, 6 BLOCKED. TC_ENV_001 and TC_BUILD_001 require integrated revision evidence, TC_SEC_001 hosted checks, TC_SEC_002 live ingestion and retrieval, TC_MGMT_001 team and board review, TC_ETH_001 independent review. No Jira transition, release or deployment.
+2026-12-20 — FR-P2-36 IN PROGRESS. Independent plan in docs/requirements/implementation-plan.md.
+2026-12-20 — FR-P2-36 VERIFIED LOCALLY. Migration 0012, layout API and Overview editor. Isolated Python 3.12 and Node 22 build with 12 migrations, 218 backend tests, 7 UI tests and 2 live browser workflows passed. 37 warnings. Evidence in tmp/dashboard-layout.log. Prior Sprint 1 archive remains unchanged. Next work follows docs/requirements/implementation-plan.md.
+2026-12-20 — FR-P2-21/22, FR-P9-16 IN PROGRESS. Local instrument directory, synthetic snapshots and personal watchlists.
+
+2026-12-20 — Local market workflow VERIFIED with synthetic data only.
+FR-P2-21/22, FR-P9-16 and daily chart portions of FR-P2-15/16/37. Migration 0013 adds the instrument directory, source registry, market snapshots, price bars and private lists. No legacy schema edits. Isolated run passed 220 backend tests with 37 warnings, 7 UI and 2 live browser workflows on Python 3.12 and Node 22. Evidence in tmp/market-verification.log. Further work includes longer time series, comparisons, indicators, export and licensed feeds.
+Local candidate dist/finsight-0.1.0-market-demo.tar.gz verified by checksum. Previous bundle rollback and candidate restoration passed. Repeated 229 tests with extracted services for browser workflows. Logs in tmp/market-rollback.log and tmp/market-package-check.log. No publication or deployment.
+2026-12-20 — IN PROGRESS. FR-P2-17/18/19 and FR-P2-23/24, extended synthetic series, comparisons and manual portfolio valuation.
+
+2026-12-20 — Local analytics demo verified. Migration 0014, app/indicators.py, market.py, portfolios.py, price-history.js and analytics.js. FR-P2-17/18/19 supported for daily demo series. FR-P2-23/24/27 cover saved long-only USD valuations, cost, P&L and holding weights. No transaction history, daily portfolio change, cumulative returns, realized P&L, benchmark or risk metrics inferred. See docs/architecture/analytics.md.
+14 migrations, 222 backend tests (37 warnings), 7 UI and 2 live Chromium workflows passed with Node 22 and Python 3.12. An exact label lookup timed out during the first browser run. Switched to accessible combobox selection and verified chart settings persist across date changes. Original watchlist reference and 180 bars verified after upgrading and replaying the previous sample. Logs in tmp/analytics-final.log and tmp/analytics-upgrade.log.
+Checksum verified for dist/finsight-0.1.0-analytics-demo.tar.gz. Local rollback and restoration passed, followed by a repeat of 231 tests using extracted services for browser workflows. Evidence in tmp/analytics-package-check.log and tmp/analytics-rollback.log. Candidate remains unpublished.
+2026-12-20 — IN PROGRESS. FR-P2-23/25/28/30. Separate dated history for return, benchmark and risk calculations. Preserve manual snapshots.
+
+2026-12-20 — Portfolio performance VERIFIED LOCALLY on synthetic data.
+Migration 0015, personal records and paired benchmark comparisons. FR-P2-23/25/28/30 support daily and cumulative returns, cash flow handling, realized and unrealized results, Sharpe ratio, volatility, beta and historical drawdown. Existing single-date valuations remain separate. See docs/architecture/analytics.md for assumptions. No trading, live accounts or production activation.
+Isolated build with 15 migrations. 225 backend tests passed with 37 warnings, 7 UI tests and 2 Chromium workflows passed. Ruff and whitespace checks passed. See tmp/performance-final.log. Advanced downside risk, attribution and live inputs remain open.
+Verified dist/finsight-0.1.0-performance-demo.tar.gz, rehearsed rollback to the analytics demo and restoration. Repeat suite passed 234 tests with extracted services used for browser workflows. Evidence in tmp/performance-rollback.log and tmp/performance-package-check.log. Unpublished local candidate.
+2026-12-20 — IN PROGRESS. FR-P2-26/27/29/30/38. Period attribution, allocation, correlation, historical tail loss and CSV for personal synthetic portfolio histories.
+2026-12-20 — FR-P2-26/27/29/30/38 verified locally for synthetic USD period analysis and CSV. 227 API, 7 UI and 2 live tests passed. FR-P4-01 through 05, 09, 10, 14 and 15 IN PROGRESS for private text only.
+
+2026-12-20 — Period analytics and text library VERIFIED LOCALLY within demo limits. Migrations 0016 and 0017. See docs/architecture/analytics.md and docs/architecture/text-library.md. Production upload denial verified over HTTPS after the HTTP-only test reached transport enforcement first. The isolated Node 22 and Python 3.12 run passed 229 backend tests with 37 warnings, 7 UI tests and 2 Chromium workflows. Evidence in tmp/research-full.log. Advanced document formats, scanning, vectors and generated answers remain open.
+Verified checksum for dist/finsight-0.1.0-research-demo.tar.gz. Rollback to performance demo and restoration passed. 238 tests passed again with extracted services for live browser workflows. Logs in tmp/research-rollback.log and tmp/research-package-check.log. Workspace web build also passed. No deployment or publication.
+2026-12-20 — IN PROGRESS. Document formats, active version management, local retrieval and cited answers. No production activation.
+
+2026-12-20 — Document version and retrieval increment VERIFIED LOCALLY within demo limits.
+18 numbered migrations plus optional pgvector SQL. Isolated PostgreSQL 16.10/pgvector v0.8.2 with Python 3.12 and Node 22. TEST_LOCAL_OLLAMA=1 E2E_PERFORMANCE=1 FRONTEND_DIR=apps/web/.next/standalone .venv/bin/python scripts/check_local.py --research --browser --coverage passed 234 backend tests (37 warnings), 7 UI and 2 Chromium workflows. tmp/rag-final.log. scripts/check_research.py also passed on the isolated server. Qwen lacked embedding support. Existing Llama generated 4096-dimensional vectors and selected a validated quote. macOS isolated PDF extraction passed. No changes to system PostgreSQL. Linux PDF isolation, OCR, production scanning, full conversations and relevance evaluation remain open. See docs/architecture/text-library.md.
+Local retrieval demo archive dist/finsight-0.1.0-retrieval-demo.tar.gz includes optional/vector.sql. Verified checksum, rollback to research demo and restoration. Repeat passed 243 tests using extracted services for browser workflows. Workspace build passed and PostgreSQL 17 without vector passed 231 backend tests with three opt-in checks skipped. See tmp/retrieval-{package-check,rollback,default}.log. No deployment or publication.
+2026-12-20 — IN PROGRESS. FR-P3 conversations, source-verified streaming, history, reports and feedback. No external posting or trading.
+
+2026-12-21 — Research conversations and evidence briefs VERIFIED LOCALLY within demo limits. See docs/architecture/research-conversations.md. Migration 0019. Isolated Python 3.12, Node 22, PostgreSQL 16, pgvector and Ollama passed 236 backend tests (37 warnings, 88% coverage), 7 UI and 2 live Chromium workflows. Dashboard p95 42 ms across 20 local samples. See tmp/conversation-final.log. PostgreSQL 17 default passed 233 with 3 skips and 37 warnings. Workspace build passed using tmp/node22/bin on PATH because system Node 26 could not load libsimdjson. See tmp/conversation-default.log and tmp/conversation-build.log. Next independent milestone is dated simulation with transaction costs and checks against future data. No external approval or deployment.
+Checksum verified for dist/finsight-0.1.0-conversation-demo.tar.gz. Rollback to retrieval demo and restoration passed. All 245 checks passed again with extracted services for browser tests. See tmp/conversation-rollback.log and tmp/conversation-package-check.log.
+2026-12-21 — IN PROGRESS. FR-P7 bounded synthetic backtests with next-close execution.
+
+2026-12-21 — Daily synthetic backtests VERIFIED LOCALLY within docs/architecture/backtests.md limits. Migration 0020. Node 22 build and PostgreSQL 17 default suite passed 236 backend tests with 3 opt-in skips. Initial isolated run passed 238 backend, 7 UI and 2 live workflows. Expanded coverage for open positions and same-workspace privacy. Final isolated PostgreSQL 16, pgvector and Ollama run passed 239 backend (37 warnings, 89% coverage), 7 UI and 2 live Chromium tests with extracted services for browser tests. Checksum verified for dist/finsight-0.1.0-backtest-demo.tar.gz. Rollback to conversation demo and restoration passed. Evidence in tmp/bt-{build,default,final}.log and tmp/backtest-{rollback,package-check}.log. No deployment. Next planned work includes saved-run comparison and export.
+2026-12-21 — IN PROGRESS. FR-P7-23 through 25 and 28 on saved demo runs.
+
+2026-12-21 — FR-P7-23 through 25 and 28 VERIFIED LOCALLY within the synthetic scope in docs/architecture/backtests.md. Reused migration 0020. npm --prefix apps/web run build on Node 22 and .venv/bin/python scripts/check_local.py on PostgreSQL 17 passed (237 backend, 3 skips, 37 warnings). Isolated PostgreSQL 16 with pgvector, Ollama, Python 3.12 and Node 22 passed scripts/check_local.py --research --browser --coverage with 240 backend tests, 37 warnings, 89% coverage, 7 UI and 2 Chromium workflows. See tmp/validation-{build,default,final}.log. Added an explicit non-base winner assertion to the default and packaged reruns. Next independent milestone is synthetic screening. No live orders or deployment.
+Verified checksum for dist/finsight-0.1.0-validation-demo.tar.gz. Rollback to the backtest demo and restoration passed. All 249 checks passed again with extracted services for the browser workflows. See tmp/validation-rollback.log and tmp/validation-package-check.log. Ruff and git diff --check passed.
+2026-12-21 — IN PROGRESS. FR-P6-15 through 17, 22, 23, 26 and FR-P9-17. Private synthetic screening and signal history.
+
+2026-12-21 — Screening and private signal history VERIFIED LOCALLY within docs/architecture/screening.md limits. Applied 0021 in disposable databases. npm --prefix apps/web run build passed on Node 22. PostgreSQL 17 default scripts/check_local.py passed 239 backend tests with 3 optional skips and 37 warnings. Initial isolated scripts/check_local.py --research --browser --coverage passed 241 backend tests, 7 UI tests and 2 Chromium workflows. Added moving-average partial-coverage and rank-tie test for default and package reruns. See tmp/screens-{build,default,final}.log. Next planned work is threshold alerts and scheduled scans. No deployment or external notifications.
+Checksum verified for dist/finsight-0.1.0-screens-demo.tar.gz. Rollback to validation demo and restoration passed. Final PostgreSQL 16, pgvector and Ollama regression passed 242 backend tests (89% coverage, 37 warnings), 7 UI and 2 live browser workflows using extracted services for the browser tests. Logs tmp/screens-rollback.log and tmp/screens-package-check.log. Ruff and git diff --check passed.
+2026-12-21 — IN PROGRESS. FR-P6-24/25 and FR-P2-33. Scheduled private screen alerts and in-app notifications.
+
+2026-12-21 — FR-P6-24/25 and partial FR-P2-33 VERIFIED LOCALLY for synthetic private screen alerts. See docs/architecture/alerts.md. Applied migration 0022 only in disposable environments. Node 22 npm --prefix apps/web run build passed. PostgreSQL 17 default scripts/check_local.py passed 240 backend tests with 3 skips and 37 warnings including the competing lock assertion. PostgreSQL 16, pgvector and local Ollama scripts/check_local.py --research --browser --coverage passed 243 backend tests with 37 warnings, 90% coverage, 7 UI and 2 live browser workflows. Logs tmp/alerts-{default,build,final}.log. Watchlist alerts, general workflow authoring and managed worker deployment remain open. No production activation.
+Verified checksum for dist/finsight-0.1.0-alerts-demo.tar.gz. Rehearsed rollback to screens demo and restoration. Repeat passed all 252 checks including competing schedule lock and extracted services for browser tests. See tmp/alerts-{rollback,package-check}.log. Ruff and git diff --check passed.
+2026-12-21 — IN PROGRESS. Private watchlist research workflows, scoped notifications and run history.
+
+2026-12-21 — Watchlist workflows VERIFIED LOCALLY within docs/architecture/workflows.md limits. Applied 0023 in disposable databases. Node 22 npm --prefix apps/web run build and PostgreSQL 17 scripts/check_local.py passed, 241 backend tests, 3 optional skips and 37 warnings. Isolated PostgreSQL 16 with pgvector, Ollama, Python 3.12 and Node 22 scripts/check_local.py --research --browser --coverage passed 244 backend, 7 UI and 2 Chromium workflows with 90% coverage. See tmp/workflows-{build,default,final}.log. Failure audit assertion included in the default and packaged reruns. No deployment. Next planned work includes workflow version management and validation.
+Verified checksum for dist/finsight-0.1.0-workflows-demo.tar.gz and rollback to the alerts demo followed by restoration. All 253 checks passed again including the failure audit test and browser workflows against extracted services. Evidence in tmp/workflows-rollback.log and tmp/workflows-package-check.log. Ruff and git diff --check passed.
+2026-12-21 — IN PROGRESS. Workflow version publication, validation previews and monitoring.
+
+2026-12-21 — Watchlist workflow version management, validation previews and execution monitoring VERIFIED LOCALLY within docs/architecture/workflows.md limits. No schema changes. Node 22 npm --prefix apps/web run build and PostgreSQL 17 scripts/check_local.py passed (242 backend, 3 optional skips, 37 warnings). PostgreSQL 16, pgvector, Ollama and Python 3.12 scripts/check_local.py --research --browser --coverage passed 245 backend, 7 UI and 2 Chromium tests with 90% backend coverage. See tmp/versions-{default,build,final}.log. Only the watchlist template is supported. Next planned work includes longer document processing and citation evaluation. No deployment.
+Checksum verified for dist/finsight-0.1.0-versions-demo.tar.gz. Rollback to workflows demo and restoration passed. Repeat passed all 254 checks with extracted services for the live browser workflows. See tmp/versions-rollback.log and tmp/versions-package-check.log. Ruff and git diff --check passed.
+
+2026-12-21 — IN PROGRESS. Component phase 2. Longer semantic indexing, background processing, recovery, hybrid retrieval, evidence navigation and measured local evaluation. See docs/requirements/component-phases.md.
+
+2026-12-21 — Component phase 2 VERIFIED LOCALLY for the bounded document research scope. See docs/requirements/component-phases.md and docs/architecture/document-indexing.md. Migration 0024, optional pgvector unchanged. Workspace Node 22 build passed. PostgreSQL 17 scripts/check_local.py passed 247 backend tests, 5 opt-in skips and 37 warnings. Focused scripts/check_research.py passed 9 tests with private Ollama and pgvector, six keyword targets at rank 1 and hybrid known-page ranks [1,1,1,1]. 35 real embedding pages, 37 controlled excerpts and 1,024 keyword pages exercised separately. Python 3.12, Node 22, PostgreSQL 16, pgvector and local Ollama scripts/check_local.py --research --browser --coverage passed 252 backend tests with 37 warnings and 90% coverage, 8 UI tests and 2 live browser workflows. See tmp/component-{build,default,evaluation,final}.log. No live deployment or persistent worker. OCR, production scanning, expanded research metadata and general quality certification remain open. Phase 3 market data and exploration is next.
+Checksum verified for dist/finsight-0.1.0-component-demo.tar.gz. Rehearsed rollback to the versions demo and restoration. All 262 checks passed again with extracted services for Chromium. See tmp/component-rollback.log and tmp/component-package-check.log. Ruff and git diff --check passed.
+
+2026-12-21 — IN PROGRESS. Phase 3 market ingestion, validation, lineage, freshness, explorer and chart CSV. Local synthetic provider, no live access.
+
+2026-12-21 — Phase 3 VERIFIED LOCALLY within the daily demo scope. Migration 0025, Node 22 build, Ruff and git diff --check passed. PostgreSQL 17 check_local.py passed 249 tests with 5 skips and 37 warnings. PostgreSQL 16 with pgvector, local Ollama and scripts/check_local.py --research --browser --coverage passed 254 backend tests, 37 warnings, 90% coverage, 8 UI tests and 2 live Chromium workflows. Dashboard p95 43 ms in the local source run. Repeated 264 checks with extracted services. Verified dist/finsight-0.1.0-market-phase-demo.tar.gz checksum, rollback to the component demo and restoration. Logs in tmp/market-phase-{build,default,retest,rollback,package-check}.log. Phase 4 portfolio and risk is next. No external feed or deployment.
+
+2026-12-21 — IN PROGRESS. Phase 4 activity import and saved custom stress tests on private synthetic histories.
+
+2026-12-21 — Component phase 4 VERIFIED LOCALLY on synthetic USD histories. Validated 26 migrations. Node 22 production build, Ruff and git diff --check passed. PostgreSQL 17 default check passed 251 tests with 5 optional skips and 37 warnings. Integrated PostgreSQL 16, Python 3.12, pgvector, local Ollama and Chromium run passed 256 backend tests, 8 UI tests and 2 live workflows. Added trade and snapshot integrity checks after the initial integrated run. Repeated the default suite and full research/browser/coverage suite with the final package and extracted services. All 266 passed, 90% backend coverage, 37 warnings, dashboard p95 44 ms in packaged local run. Verified dist/finsight-0.1.0-portfolio-demo.tar.gz checksum, rollback to market-phase-demo and restoration. Logs in tmp/portfolio-{build,default,final,rollback,package-check}.log. See docs/architecture/portfolio-risk.md for supported scope. No production deployment or live data. Phase 5 strategy lab and automation is next.
+
+2026-12-21 — IN PROGRESS. Phase 5 versioned synthetic SMA strategies, paper accounting, walk-forward evaluation, private scheduled signals and exports.
+
+2026-12-21 — Phase 5 VERIFIED LOCALLY within the synthetic paper research scope in docs/architecture/strategy-library.md. Validated 27 migrations, Node 22 build, Ruff and git diff --check. PostgreSQL 17 default run passed 253 backend tests with 5 optional skips and 37 warnings. PostgreSQL 16, pgvector, local Ollama, Python 3.12 and Chromium integrated run passed 258 backend tests, 8 UI tests and 2 live browser workflows. Added corrected-snapshot replay checks, legacy retry normalization and monitor listing safeguards. Reran default and packaged checks. All 268 integrated checks passed with extracted services, 91% backend coverage, 37 warnings and local dashboard p95 40 ms. Verified dist/finsight-0.1.0-strategy-demo.tar.gz checksum, rollback to portfolio-demo and restoration. See tmp/strategy-{build,default,final,rollback,package-check}.log. No live feed, persistent worker, external delivery or production deployment. Next phase is analyst and knowledge management.
+
+2026-12-23 — IN PROGRESS. Phase 6 private research collections, metadata filtering, deterministic analyst tools and feedback.
+
+2026-12-23 — Phase 6 VERIFIED LOCALLY for private document collections, metadata filters, two read-only demo calculations, evidence comparisons and feedback. See docs/architecture/analyst.md. Migration 0028, Node 22 production build, Python formatting and Ruff checks passed. Default PostgreSQL 17 checks passed 255 backend tests with 5 optional skips and 37 warnings. Initial live browser tests found a blank description mismatch and a dropdown locator timeout. Corrected both and reran the focused suite. Final PostgreSQL 16, pgvector, local Ollama and Chromium package checks passed 260 backend tests with 37 warnings, 91% coverage, 8 UI tests and 2 live workflows. Local packaged dashboard p95 42 ms. Verified dist/finsight-0.1.0-analyst-demo.tar.gz checksum, rollback to strategy-demo and restoration. Logs in tmp/analyst-{default,build,direct,rollback,package-check}.log. Workspace .git/HEAD and config became dataless and final Git commands stalled. Verified matching Phase 6 code and tests by byte comparison and ran final git diff --check in the isolated checkout. No deployment, broker, external connector or OCR activation. Next phase is reporting, account controls and governance.
+
+2026-12-23 — IN PROGRESS. Phase 7 reporting, notification controls, reviewed account downloads and preservation of audit and run history.
+
+2026-12-23 — Component phase 7 VERIFIED LOCALLY for private research and risk reports, notification suppression and reviewed profile-v1 downloads. Migration 0029 validated. Default PostgreSQL 16 run passed 258 backend tests, 5 optional skips and 37 warnings. Final extracted package checks passed 263 backend tests with 37 warnings, 91% coverage, 8 UI tests and 2 live Chromium workflows after the approval locator correction. Dashboard p95 41 ms in packaged local run. Verified dist/finsight-0.1.0-report-demo.tar.gz checksum, rollback to analyst-demo and restoration. Node 22 production build passed in the isolated checkout. Stopped redundant workspace build after it stalled with dataless Next modules and config files. Verified changed source parity by byte comparison, proxy and Next config against the Git index, and workspace Ruff and git diff --check. See tmp/report-{default,focused,isolated-build,rollback,verified}.log. See docs/architecture/report-controls.md for scope. No production deployment, account deletion or retention purge. Phase 8 integration and release verification is next.
+
+2026-12-23 — Phase 8 in progress. Testing workspace selection, keyboard navigation, access changes and synthetic database restore against the integration package.
+
+2026-12-23 — Phase 8 local integration verified. DEF-012 and DEF-013 covered in apps/web/tests/e2e/auth.spec.js with two teams, missing access, focus, summary failure and retry. scripts/rehearse_recovery.py and apps/api/tests/test_recovery_drill.py cover isolated recovery and backup integrity. Standard and vector drills matched 609 and 610 rows respectively. Readiness 200/503/200, liveness 200. Node 22 isolated production build, integration-demo checksum, rollback to report-demo and switch back passed. Extracted package validated 29 migrations, 264 backend tests with 37 warnings and 91% coverage, eight UI tests and two live Chromium workflows. Dashboard p95 42 ms over 20 local reloads. See tmp/integration-package-check.log, tmp/integration-{standard,vectors}.json and docs/release/phase-8-readiness.md. Hosted CI and production approval remain open. Next component is document quarantine and scanning. Preserve upload denial, operator review and audit/run retention.
+
+2026-12-23 — CI verification before GitHub submission. Local pgvector run passed 261 tests, four optional skips, 37 warnings, 90.47% combined coverage. The separate local research run passed 264 tests before the additional deterministic search case, eight UI tests and two Chromium journeys, dashboard p95 42 ms. Added test_private_vector_search_and_replacement and enabled test_atomic_long_document without a model. Updated dnspython and semver locks and license inventory. npm audit, pip-audit, Bandit, Ruff, traceability and the production build passed locally. Hosted verification pending. Deployment remains gated.
+
+2026-12-23 — GitHub Actions 51360361291 stopped before backend tests because pdftotext was absent. Install poppler-utils explicitly for scripts/validate_traceability.py. Only request the coverage artifact after the unit step runs. Dependency and hygiene checks passed.

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import base64
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -19,7 +18,7 @@ from app.database import connect
 from app.main import SESSION_COOKIE, app
 from app.mfa_repository import activate_totp_factor, create_pending_totp_factor
 from app.secret_store import FakeSecretStore
-from app.totp import generate_totp_secret, totp_code
+from app.totp import totp_code
 
 
 @pytest.fixture(autouse=True)

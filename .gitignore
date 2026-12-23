@@ -112,3 +112,6 @@ openbao/secrets/
 
 # Backup files
 *.backup*
+
+# Local invitation / recovery test mailbox
+*.eml

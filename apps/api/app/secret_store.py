@@ -1,7 +1,7 @@
 """Provider-neutral storage for MFA secrets.
 
-The development adapter is for local development only. Production provider
-integration must be selected and implemented separately.
+The encrypted-file adapter is for local development. Production requires
+an operator-configured OpenBao service over HTTPS.
 """
 
 from __future__ import annotations

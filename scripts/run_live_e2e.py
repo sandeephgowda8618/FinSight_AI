@@ -55,9 +55,15 @@ def main() -> int:
     from app.auth import hash_password
     from app.database import connect
 
+    if os.environ.get("APP_ENV") == "test":
+        from app.demo_market import ingest
+        ingest()
+
     user_id = None
     email = f"e2e-{uuid4().hex}@example.com"
     password = secrets.token_urlsafe(24)
+    admin_email = f"e2e-admin-{uuid4().hex}@example.com"
+    admin_password = secrets.token_urlsafe(24)
     with connect() as conn, conn.cursor() as cur:
         cur.execute(
             "INSERT INTO users (email, password_hash, display_name, account_status) "
@@ -65,16 +71,29 @@ def main() -> int:
             (email, hash_password(password), "Synthetic E2E Analyst"),
         )
         user_id = cur.fetchone()[0]
+        cur.execute("""INSERT INTO users(email,password_hash,display_name,platform_role_id)
+                       VALUES (%s,%s,'Synthetic E2E Admin',(SELECT role_id FROM roles WHERE role_key='platform_admin'))
+                       RETURNING user_id""", (admin_email, hash_password(admin_password)))
+        admin_id = cur.fetchone()[0]
 
     api_port = free_port()
     web_port = free_port()
-    environment = os.environ.copy()
+    frontend_env = {k: v for k,v in os.environ.items() if k in {
+        "PATH", "HOME", "TMPDIR", "LANG", "CI", "PLAYWRIGHT_BROWSERS_PATH", "E2E_PERFORMANCE", "NODE_OPTIONS",
+    }}
+    frontend_env["NEXT_TELEMETRY_DISABLED"] = "1"
+    environment = frontend_env.copy()
     environment.update({
         "APP_ENV": "test",
         "COOKIE_SECURE": "false",
         "WEB_ORIGIN": f"http://127.0.0.1:{web_port}",
+        "OLLAMA_BASE_URL": "http://127.0.0.1:1",
+        "SMTP_HOST": "",
+        "E2E_API": f"http://127.0.0.1:{api_port}",
         "E2E_EMAIL": email,
         "E2E_PASSWORD": password,
+        "E2E_ADMIN_EMAIL": admin_email,
+        "E2E_ADMIN_PASSWORD": admin_password,
         "E2E_BASE_URL": f"http://127.0.0.1:{web_port}",
         "NEXT_TELEMETRY_DISABLED": "1",
         "AUTH_THROTTLE_SECRET": os.environ.get(
@@ -83,18 +102,22 @@ def main() -> int:
         ),
         "MFA_SECRET_STORE_BACKEND": "fake",
     })
+    if os.environ.get("APP_ENV") == "test":
+        environment["E2E_DEMO"] = "1"
+    api_env = {k:v for k,v in environment.items() if not k.startswith("E2E_")}
+    api_env.update(DATABASE_URL=os.environ["DATABASE_URL"], PYTHON_DOTENV_DISABLED="1")
     api: subprocess.Popen[bytes] | None = None
     web: subprocess.Popen[bytes] | None = None
     try:
         api = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "app.main:app", "--app-dir", str(ROOT / "apps/api"),
+            [sys.executable, "-m", "uvicorn", "app.main:app", "--no-access-log", "--app-dir", os.environ.get("BACKEND_DIR", str(ROOT / "apps/api")),
              "--host", "127.0.0.1", "--port", str(api_port)],
             cwd=ROOT,
-            env={**environment, "WEB_ORIGIN": f"http://127.0.0.1:{web_port}"},
+            env=api_env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        wait_for(f"http://127.0.0.1:{api_port}/openapi.json", api, "FastAPI")
+        wait_for(f"http://127.0.0.1:{api_port}/api/v1/health/ready", api, "FastAPI")
 
         frontend_dir = os.environ.get("FRONTEND_DIR")
         if frontend_dir:
@@ -112,7 +135,7 @@ def main() -> int:
         web = subprocess.Popen(
             command,
             cwd=cwd,
-            env={**environment, "PORT": str(web_port), "HOSTNAME": "127.0.0.1",
+            env={**frontend_env, "PORT": str(web_port), "HOSTNAME": "127.0.0.1",
                  "API_BASE_URL": f"http://127.0.0.1:{api_port}"},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -122,7 +145,7 @@ def main() -> int:
         return subprocess.run(
             ["npm", "run", "test:e2e"],
             cwd=ROOT / "apps/web",
-            env=environment,
+            env={k:v for k,v in environment.items() if k in frontend_env or k.startswith("E2E_")},
             timeout=180,
             check=False,
         ).returncode
@@ -132,8 +155,8 @@ def main() -> int:
         if user_id is not None:
             with connect() as conn, conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE users SET account_status = 'deleted', deleted_at = now() WHERE user_id = %s",
-                    (user_id,),
+                    "UPDATE users SET account_status = 'deleted', deleted_at = now() WHERE user_id IN (%s,%s)",
+                    (user_id,admin_id),
                 )
 
 
