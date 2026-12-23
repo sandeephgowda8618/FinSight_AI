@@ -130,11 +130,16 @@ jobs:
         run: python -m pip check
       - name: Bootstrap disposable CI database
         run: sh scripts/bootstrap_db.sh
+      - name: Install PDF text extraction for source validation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Validate requirement and test traceability
         run: python scripts/validate_traceability.py
       - name: Compile backend and tests
         run: python -m compileall -q apps/api/app apps/api/tests
       - name: Run backend unit tests and collect coverage
+        id: unit
         run: >-
           python -m pytest -q --cov=app --cov-branch --cov-report=term-missing
           --cov-report=xml:coverage.xml --cov-report=html:htmlcov
@@ -146,7 +151,7 @@ jobs:
           --cov-fail-under=90 apps/api/tests
           --ignore=apps/api/tests/test_auth_unit.py --ignore=apps/api/tests/test_provision_user.py
       - name: Upload backend coverage report
-        if: always()
+        if: always() && steps.unit.outcome != 'skipped' && steps.unit.outcome != 'cancelled'
         uses: actions/upload-artifact@v4
         with:
           name: backend-coverage
