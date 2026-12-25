@@ -876,3 +876,7 @@ Checksum verified for dist/finsight-0.1.0-component-demo.tar.gz. Rehearsed rollb
 2026-12-23 — CI verification before GitHub submission. Local pgvector run passed 261 tests, four optional skips, 37 warnings, 90.47% combined coverage. The separate local research run passed 264 tests before the additional deterministic search case, eight UI tests and two Chromium journeys, dashboard p95 42 ms. Added test_private_vector_search_and_replacement and enabled test_atomic_long_document without a model. Updated dnspython and semver locks and license inventory. npm audit, pip-audit, Bandit, Ruff, traceability and the production build passed locally. Hosted verification pending. Deployment remains gated.
 
 2026-12-23 — GitHub Actions 51360361291 stopped before backend tests because pdftotext was absent. Install poppler-utils explicitly for scripts/validate_traceability.py. Only request the coverage artifact after the unit step runs. Dependency and hygiene checks passed.
+
+2026-12-23 — Documentation only. Reorganized README.md around the research approach, architecture, setup, synthetic market walkthrough, testing and release boundaries. Checked local links and heading anchors, parsed eight shell blocks with sh -n and checked the diff. No application tests rerun.
+
+2026-12-25 — README finalized with a local keyword research walkthrough aligned with apps/web/tests/e2e/auth.spec.js. Rendered GitHub-flavored Markdown with Pandoc, verified relative links and anchors, checked all eight shell examples for syntax and ran git diff --check. Documentation only.
