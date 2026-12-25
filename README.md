@@ -1,197 +1,214 @@
 # FinSight AI
 
-FinSight AI is a read-only financial research platform in development. Sprint 1 includes a Next.js dashboard, FastAPI authentication and settings, PostgreSQL-backed workspaces and a model diagnostics worker. See [Sprint 1 evidence](docs/requirements/sprint-1-review.md) for verified scope and open gates.
+[![CI quality gates](https://github.com/sandeephgowda8618/FinSight_AI/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sandeephgowda8618/FinSight_AI/actions/workflows/ci.yml)
 
-See the [Phase 8 integration and recovery review](docs/release/phase-8-readiness.md) for local package results and remaining release gates.
+FinSight AI is a financial research workspace for exploring market history, testing investment ideas, and tracing research findings back to their sources. An analyst can compare instruments, simulate a strategy with transaction costs, inspect individual fills, and save a report for later review.
 
-## Local prerequisites
+**Current scope** · The application uses synthetic daily USD prices. It supports paper simulations and private research. It has no live market feed, broker connection, or order execution. Production document uploads remain disabled pending scanning and operational review.
 
-- Node.js 20.9 or newer and npm 10 or newer. Node.js 22 LTS is recommended.
-- Python 3.12 or newer and `venv`/`pip`.
-- PostgreSQL 16 or newer for authentication and sessions.
-- macOS, Linux, or Windows with WSL.
+[Quick start](#quick-start) · [Try the demo](#try-the-demo) · [Architecture](#architecture) · [Testing](#testing) · [Delivery](#delivery) · [Documentation](#documentation)
 
-Use a private development database. Install OpenSSL for the local HTTPS test. Ollama is optional for basic login and workspace use. Never put credentials in the repository.
+## What you can do
 
-## Verify the checkout without a configured database
+| Area | Workflow | Guide |
+| --- | --- | --- |
+| Dashboard and workspaces | Create a workspace, manage members, customize the overview, and follow background jobs. | [Dashboard layouts](docs/architecture/dashboard-layout.md) |
+| Market research | Build personal watchlists, compare price series, inspect missing observations, and export dated snapshots. | [Market explorer](docs/architecture/market-explorer.md) |
+| Portfolio analysis | Import activity, value holdings, compare benchmark returns, and test risk scenarios. | [Portfolio risk](docs/architecture/portfolio-risk.md) |
+| Strategy testing | Screen instruments, simulate historical trades, compare strategies, and review scheduled paper signals. | [Backtests](docs/architecture/backtests.md) · [Strategies](docs/architecture/strategy-library.md) |
+| Document research | Organize private documents, search passages, and inspect the quotations behind a response. | [Document indexing](docs/architecture/document-indexing.md) · [Research conversations](docs/architecture/research-conversations.md) |
+| Reporting | Save research briefs and risk reports, download supported formats, and verify export receipts. | [Reports and account controls](docs/architecture/report-controls.md) |
 
-From the repository root, with PostgreSQL 16+ tools (`initdb`, `pg_ctl`, `psql`) on PATH, run as a non-root user. Stop any local Next.js dev server for this checkout first.
+## Project approach
+
+FinSight separates **financial calculations** from **model-assisted research**. The application calculates valuations, returns, and simulated fills from recorded inputs. An optional local model helps find and select relevant passages from documents.
+
+- **Make results reproducible.** Market snapshots identify the observations used. Saved simulations retain their settings, so you can change a form and still inspect the original result.
+- **Respect time and missing data.** A signal calculated at one close can execute only at a later observed close. An unavailable quote stays unavailable. A volume of zero remains a valid observation.
+- **Keep evidence inspectable.** Research answers link to source passages. When the available documents do not support an answer, the application can report insufficient evidence.
+- **Check access at the API.** Workspace membership, personal ownership, and platform administration are separate checks. Sharing a workspace does not automatically share private research or portfolios.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser[Browser] -->|Pages and runtime config| Web[Next.js and React]
+    Browser -->|HTTP API and session cookie| API[FastAPI]
+    API -->|Queries and queued work| DB[(PostgreSQL 16)]
+    Worker[Python worker] -->|Claim jobs and save results| DB
+    API -.->|Optional research| Model[Local Ollama]
+    Worker -.->|Indexing and diagnostics| Model
+```
+
+The Next.js server supplies the API origin through `/api/runtime-config`. The browser calls FastAPI directly. PostgreSQL holds sessions, workspace permissions, market snapshots, research records, job state, and audit events. The worker handles scheduled scans, strategy signals, document indexing, and model diagnostics. Semantic retrieval uses the optional pgvector extension.
+
+See the [architecture overview](docs/architecture/README.md) and [API and permissions guide](docs/architecture/sprint-1-api.md) for component boundaries and access rules.
+
+## Quick start
+
+Use macOS, Linux, or Windows with WSL. Install **Python 3.12**, **Node.js 22**, **npm 10+**, and **PostgreSQL 16**. Start PostgreSQL and use a local role that can create a development database. Ollama and pgvector are optional for the market demo.
+
+### 1. Install dependencies
+
+If you already have a checkout, open its root directory and skip the first two commands.
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r apps/api/requirements-dev.lock
-(cd apps/web && npm ci && npx playwright install chromium)
-.venv/bin/python scripts/check_local.py --browser
+git clone https://github.com/sandeephgowda8618/FinSight_AI.git
+cd FinSight_AI
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r apps/api/requirements-dev.lock
+npm --prefix apps/web ci
+cp -n .env.example .env
+cp -n apps/web/.env.example apps/web/.env.local
+```
+
+### 2. Configure local settings
+
+Edit the two ignored files before continuing. Keep credentials out of Git. Use `localhost` consistently in the browser and API origin so the session cookie works across local ports.
+
+| File | Setting | Local value |
+| --- | --- | --- |
+| `.env` | `DATABASE_URL` | Replace the template credentials with those of your local PostgreSQL role. Use the database name `finsight`. |
+| `.env` | `AUTH_THROTTLE_SECRET` | Generate a unique secret with the command below and save it only in this file. |
+| `.env` | `APP_ENV` | Add `APP_ENV=development` for the local demo. |
+| `.env` | `WEB_ORIGIN` | `http://localhost:3000` |
+| `.env` | `COOKIE_SECURE` | `false` for local HTTP only. Use `true` with HTTPS in deployed environments. |
+| `apps/web/.env.local` | `API_BASE_URL` | `http://localhost:8000` without a path or credentials |
+
+```sh
+python -c 'import secrets; print(secrets.token_urlsafe(48))'
+```
+
+### 3. Create the database and your first account
+
+Use a new private database. Make sure `createdb` targets the same PostgreSQL server and role as `DATABASE_URL`. The following commands assume a trusted, shell-compatible local `.env`.
+
+```sh
+set -a
+. ./.env
+set +a
+createdb finsight
+sh scripts/bootstrap_db.sh
+(cd apps/api && python -m app.provision_user analyst@example.com "Demo Analyst")
+(cd apps/api && python -m app.demo_market)
+```
+
+Choose a password at the hidden prompt. There is no shared default password or public registration. Use a new email because provisioning an existing account can replace its credentials. For a separate trusted administrator, run the provisioning command with a different email and append `--platform-admin`.
+
+The bootstrap script records migration checksums. Rerun it to apply pending migrations to a managed development database. Keep the reference SQL in `Database/` separate from application migrations. A database without a migration ledger needs a reviewed upgrade plan.
+
+### 4. Start the application
+
+Run each command in a separate terminal from the repository root. The commands below use the project virtual environment directly.
+
+**API**
+
+```sh
+.venv/bin/python -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+**Web application**
+
+```sh
+npm --prefix apps/web run dev
+```
+
+**Worker** · Start this process when using scheduled tasks, indexing, or model diagnostics.
+
+```sh
+(cd apps/api && ../../.venv/bin/python -m app.operations --watch)
+```
+
+Open [FinSight AI](http://localhost:3000) and sign in with `analyst@example.com` and the password you chose. Explore the running API through [Swagger UI](http://localhost:8000/docs). Stop each process with `Ctrl+C`.
+
+## Try the demo
+
+### Test a strategy on synthetic prices
+
+1. Open **Workspaces** and create a workspace named **Demo Research** with slug `demo-research`.
+2. In **Watchlists**, create a list and add `DEMOA` and `DEMOB`. The sample contains 90 synthetic weekdays ending January 6, 2026.
+3. In **Market**, select `DEMOA` and filter to January 5–6, 2026. Expect two daily records. Compare `DEMOB`, which includes zero volume, with `DEMOC`, which has no price series.
+4. Open **Backtests**. Select `DEMOA`, use `DEMOB` as the benchmark, choose the full sample period, and set the starting cash, moving average window, fees, and slippage. Run the simulation.
+5. Reopen the saved run. Compare its equity curve with the benchmark and expand the fills to see how execution timing and costs changed the result.
+
+The [sample data guide](docs/architecture/market-watchlists.md) explains how to reload the fixture. Replaying identical data reuses the existing snapshot.
+
+### Trace a research answer to its source
+
+This walkthrough uses keyword search and works without Ollama or pgvector. Use only synthetic documents in the development environment.
+
+1. Save a plain text file named `Notes.txt` containing the sentence “Margin increased in the west.”
+2. In **Documents**, select your demo workspace, choose the file, and click **Upload document**. Enter `Margin` under **Keywords** and click **Search documents**.
+3. In **Research**, start a conversation titled **Margin check**. Enter `Margin` in **Research question** and click **Send question**.
+4. Click **Inspect source** to compare the highlighted passage with the original note. Reload the page and reopen **Margin check** to verify that the conversation was saved.
+
+For a second exercise, add a CSV with a different regional margin and compare the two sources. The [research guide](docs/architecture/research-conversations.md) explains how document replacement affects saved citations.
+
+## Optional services and account controls
+
+- **Local AI.** Set `OLLAMA_BASE_URL` to an approved running origin, such as `http://127.0.0.1:11434`. Restart the API and worker. A platform administrator can discover models, activate a configuration, and queue diagnostics. Follow the [document library guide](docs/architecture/text-library.md) for extraction, embedding configuration, and pgvector setup.
+- **Invitations and recovery.** For local testing, set `LOCAL_MAILBOX` to a private directory outside the checkout and leave SMTP settings blank. Read the latest local message, enter its single-use code under **Use a code**, and discard the message. Codes expire after 20 minutes.
+- **Sessions and MFA.** FastAPI verifies Argon2id password hashes and stores a digest of each opaque session token. The browser receives an HttpOnly cookie. Logout revokes the session. Follow `.env.example` for encrypted development storage and the [release guide](docs/release/RELEASE_README.md) for production MFA requirements.
+- **Privacy.** Export and deletion requests require separate operator review. Approved profile downloads expire after 24 hours. Audit and run history are preserved pending an approved retention policy.
+
+## Testing
+
+Run these commands from the repository root after installing dependencies. The local runner needs `initdb`, `pg_ctl`, and `psql` on your path. Run as a non-root user and stop the development web server first. The runner creates a disposable PostgreSQL cluster, applies migrations, and removes the cluster afterward.
+
+```sh
+(cd apps/web && npx playwright install chromium)
+.venv/bin/python scripts/check_local.py --browser --coverage
 npm --prefix apps/web run build
 ```
 
-The runner creates a temporary PostgreSQL cluster on a private Unix socket, applies all application migrations, runs pytest and both browser suites, then stops and removes the cluster. Omit `--browser` for backend checks alone. The UI suite uses mocked responses. The live test uses FastAPI and PostgreSQL. To exercise the standalone build after building, prefix the runner command with `FRONTEND_DIR=apps/web/.next/standalone`.
+| Check | Command or prerequisite |
+| --- | --- |
+| Backend only | `.venv/bin/python scripts/check_local.py --coverage` |
+| UI with mocked responses | `npm --prefix apps/web run test:ui` |
+| Built frontend with live API | After building, run `FRONTEND_DIR=apps/web/.next/standalone .venv/bin/python scripts/check_local.py --browser` |
+| Deterministic vector search | Install pgvector for the test server, then run `TEST_PGVECTOR=1 .venv/bin/python scripts/check_local.py --coverage` |
+| Local model integration | Install pgvector, Ollama, and the model required by `scripts/check_research.py`, then run `.venv/bin/python scripts/check_local.py --research` |
+| Requirements traceability | Install Poppler's `pdftotext`, then run `.venv/bin/python scripts/validate_traceability.py` |
 
-## Configure and start
-
-1. Clone the repository and enter its root directory.
-2. Copy `.env.example` to the repository root as `.env`. Generate a unique random `AUTH_THROTTLE_SECRET` (at least 32 bytes) using the example in the template and store it only in the ignored file. Set `DATABASE_URL` to a local PostgreSQL database accessible only to your development user and keep it in this ignored file. Copy `apps/web/.env.example` to `apps/web/.env.local`; `API_BASE_URL` configures the browser app's API target at runtime, and the frontend bundle can be promoted unchanged between environments.
-3. Install the locked API dependencies before running migrations. Create a database matching your URL, then apply the twenty-nine numbered migrations. Use shell-safe quoting in the trusted local file.
-
-   ```sh
-   set -a; . ./.env; set +a
-   python3 -m venv .venv
-   . .venv/bin/activate
-   python -m pip install -r apps/api/requirements-dev.lock
-   createdb finsight
-   sh scripts/bootstrap_db.sh
-   ```
-
-   The migration ledger records names and checksums. Rerun the script on a managed development database to apply pending versions. An old database without a ledger needs a reviewed migration plan. Use a separate new database for this setup. Never apply the full reference schema.
-
-4. Start the API in the same terminal.
-
-   ```sh
-   python -m uvicorn app.main:app --no-access-log --app-dir apps/api --host 127.0.0.1 --port 8000
-   ```
-
-   On Windows, use WSL for the shell commands and Unix socket test runner.
-
-5. In a separate terminal, provision accounts from an administrator-controlled shell. This command prompts for the initial password without displaying it; it requires local database access and no public registration endpoint exists:
-
-   ```sh
-   . .venv/bin/activate
-   cd apps/api
-   python -m app.provision_user analyst@example.com "Analyst"
-   ```
-
-   Accounts receive no platform permissions by default. Bootstrap a trusted administrator with `python -m app.provision_user admin@example.com "Administrator" --platform-admin`. The administrator can invite people from Administration. Any signed-in user can create a workspace and manage its members. Workspace roles never confer global privileges.
-
-6. In a second terminal, install and start the web app:
-
-   ```sh
-   cd apps/web
-   npm ci
-   npm run dev
-   ```
-
-7. Open <http://localhost:3000> and sign in with the provisioned account. The API documentation is at <http://127.0.0.1:8000/docs>.
-
-Stop either development server with `Ctrl+C`. The API binds to loopback for local development. In deployed HTTPS environments set `COOKIE_SECURE=true`, configure `WEB_ORIGIN` to the exact frontend origin, and use a TLS-terminating deployment. `SESSION_TTL_MINUTES` controls the session lifetime (1–10080 minutes; default 60).
-
-Keep `--no-access-log` in the API command so Uvicorn does not duplicate request events with raw URLs. The API writes structured JSON to stderr. Use the response `X-Request-ID` to locate an event and `X-Correlation-ID` to match authentication audit records.
-
-## Local services
-
-For local invitations and recovery, set `LOCAL_MAILBOX=~/.finsight/test-mail` in the ignored root environment file. Use a private directory outside the checkout. Open the newest .eml file locally, enter the code under **Use a code**, then discard that message. Never share a code. Leave SMTP settings blank for local testing. Configure the encrypted development secret store in the same file for MFA and provider secrets. Never use the test fake store for a deployment.
-
-To enable model discovery, set `OLLAMA_BASE_URL` to your approved running Ollama origin. Restart the API and worker after environment changes. Administrators can discover models, save drafts, activate versions and queue a short diagnostic. The same worker handles due screen scans without requiring a model. Use a separate terminal from the root for the worker.
-
-```sh
-. .venv/bin/activate
-cd apps/api
-python -m app.operations --watch
-```
-
-## Check the running API
-
-```sh
-curl -fsS http://127.0.0.1:8000/api/v1/health/live
-curl -fsS http://127.0.0.1:8000/api/v1/health/ready
-```
-
-Liveness only checks the process. Readiness returns 503 for missing login throttling configuration or inaccessible database tables. Optionally set `OLLAMA_BASE_URL` to a trusted origin such as `http://127.0.0.1:11434`. An Ollama outage produces HTTP 200 with degraded status so sign-in can continue. See the [recovery procedure](docs/release/RELEASE_README.md#fin-83-probe-and-recovery-procedure).
-
-## Authentication flow and tests
-
-- `POST /auth/login` accepts an email and password, verifies the Argon2id password hash, and sets an opaque `HttpOnly`, `SameSite=Lax` session cookie. Only the SHA-256 digest of the random cookie value is stored in PostgreSQL.
-- `GET /auth/me` requires a valid, unrevoked, unexpired session and returns the signed-in user profile. Protected API routes should use the same backend dependency; frontend state is not an authorization boundary.
-- Platform administration uses the persisted `platform.admin` permission. Workspace membership and personal resource ownership are checked separately by the API. The Next.js cookie redirect is a navigation aid.
-- `POST /auth/logout` revokes the current database session and clears the cookie. Login errors use the same public message for unknown users and incorrect passwords.
-- No public registration is available. Use an invitation or request password recovery. Both workflows accept a single-use code, expire after 20 minutes and revoke prior sessions on password change.
-- Configure `DATABASE_URL` for a disposable development/test database before applying migrations or running integration tests. Install `apps/api/requirements-dev.lock` in the Python environment, then run the layers independently from the repository root:
-  - Backend line and branch coverage (unit tests need no database; integration tests require all application migrations): from the repository root, set `DATABASE_URL` to a disposable migrated PostgreSQL database and run `.venv/bin/python -m pytest -q --cov=app --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml --cov-report=html:htmlcov apps/api/tests`. This writes a machine-readable `coverage.xml` and browsable `htmlcov/index.html`; reports are ignored local build output.
-  - Frontend interaction tests: from `apps/web`, run `npm ci`, `npx playwright install chromium`, and `npm run test:ui`. These tests use deterministic API responses.
-
-The current Playwright setup reports interaction results but does not instrument frontend source for line or branch coverage. No frontend percentage is reported until a source-coverage integration is selected and configured.
-  - Run `python scripts/run_live_e2e.py` with a migrated disposable test database. It provisions two synthetic identities, checks normal and administrator flows with an offline local Ollama target, then soft-deletes the identities. Test records remain until the disposable database is discarded.
-- The browser suite needs Playwright Chromium (`npx playwright install chromium`). PostgreSQL integration and live smoke require the disposable migrated schema; tests do not apply migrations to a database automatically.
-- For deployed environments, use HTTPS and set `COOKIE_SECURE=true`. Do not use the development HTTP cookie setting outside loopback development.
-
-## Continuous integration
-
-`.github/workflows/ci.yml` runs for every pull request and for pushes to `main` and version tags. Frontend interaction/build, backend migration/tests, browser smoke, repository hygiene, dependency/security scanning, and release packaging run as separate jobs. The `Required quality gates` job reports failure unless every required job succeeds, including jobs that are cancelled or skipped. Playwright UI and E2E reports are retained as workflow artifacts for 14 days; a missing expected report fails its upload step.
-
-To make the default branch reject changes with failing checks, branch protection on `main` is configured to require the `Required quality gates` status check. Ordinary pull requests cannot be merged if any required pipeline job fails, is cancelled, or is skipped.
-
-## Repository layout
-
-```text
-apps/
-  api/       FastAPI auth API, versioned migration, tests, requirements, and lock
-  web/       Next.js application and npm lockfile
-Component_diagrams/  Read-only architecture references
-Database/            Read-only schema and backlog references
-Dcos/                Read-only project documents
-```
-
-Current runtime architecture, API contracts, compatibility rules, and ADRs: [Architecture documentation](docs/architecture/README.md).
-
-See the [API and permissions guide](docs/architecture/sprint-1-api.md) and [release procedure](docs/release/RELEASE_README.md). Trading, market data feeds and financial calculations are outside this implementation.
-
-## Branches and review
-
-- Keep `main` releasable. Use short-lived branches named `codex/<issue>-<short-description>` or `<issue>-<short-description>`.
-- Open a pull request for changes; include the Jira key, scope, test commands and observed results, and any known limitations.
-- Request review from another engineer before merging. Do not merge with failing required checks; do not claim CI is configured until a workflow exists and has been verified.
-- Keep project source documents read-only. Use `conversation.txt` for questions/decisions and `IMPLEMENTATION_STATUS.txt` for implementation evidence.
+Backend coverage reports are written to `coverage.xml` and `htmlcov/index.html`. Playwright reports browser behavior separately. Use only disposable databases for direct integration and live browser tests.
 
 ## Troubleshooting
 
-- **Port already in use:** stop the other process or choose an unused port and update the corresponding start command and local configuration.
-- **Python package installation fails:** confirm Python 3.12+ is active, recreate the virtual environment if it is corrupted, and rerun the install command.
-- **Python dependencies change:** update the direct pins in `apps/api/requirements.txt`, install them into a clean virtual environment, then refresh `apps/api/requirements.lock` with `python -m pip freeze > apps/api/requirements.lock`.
-- **`npm ci` reports a lockfile mismatch:** use the committed `package-lock.json`; do not replace `npm ci` with an unpinned install in clean setup instructions.
-- **Web page cannot reach the API:** confirm the API process is running and `API_BASE_URL` in `apps/web/.env.local` points to its local URL; confirm `WEB_ORIGIN` matches the browser page origin.
-- **Login returns a service-unavailable error:** confirm `DATABASE_URL` points to the migrated local database and that PostgreSQL is accepting connections.
-- **A session cookie is missing over local HTTP:** confirm `COOKIE_SECURE=false` is set only in the local development `.env`; use `COOKIE_SECURE=true` behind HTTPS in deployed environments.
+```sh
+curl -fsS http://localhost:8000/api/v1/health/live
+curl -fsS http://localhost:8000/api/v1/health/ready
+```
 
-## Continuous integration
+| Symptom | What to check |
+| --- | --- |
+| API is live but readiness returns 503 | Verify database access, migration status, and `AUTH_THROTTLE_SECRET`. An unavailable Ollama service can return HTTP 200 with degraded status. |
+| Login succeeds but the session disappears | Check the exact frontend origin, the runtime API URL, and cookie settings. Avoid mixing `localhost` and `127.0.0.1` in browser URLs. |
+| Market is empty | Run the demo import against the same development database as the API, then select a workspace. |
+| Jobs remain queued | Start the worker using the same database and service configuration as the API. |
 
-Pull requests, pushes to main, version tags and manual runs use the required quality gates in `.github/workflows/ci.yml`. Backend tests use PostgreSQL 16 with pgvector and a 90% combined line and branch coverage minimum. Set `TEST_PGVECTOR=1` with the disposable local runner to exercise deterministic vector tests. Real Ollama tests remain opt-in. The browser job checks dashboard latency across 20 reloads. Each release artifact must pass checksum verification and a synthetic database recovery rehearsal before upload. Inspect `recovery.json` alongside the package and SBOM.
+Use `X-Request-ID` to find a request in structured API logs and `X-Correlation-ID` to connect related audit events. See the [recovery procedure](docs/release/RELEASE_README.md#fin-83-probe-and-recovery-procedure).
 
-## Versioned build and deployment
+## Delivery
 
-The repository currently has no configured hosting target, deployment credentials, staging environment, or production environment. FIN-74 therefore produces a versioned downloadable build bundle; it does not deploy the application. The existing GitHub Actions workflow builds the standalone Next.js frontend, checks the FastAPI backend against its lock and disposable PostgreSQL tests, and packages both only after the CI jobs pass. CI bundles are named `finsight-<version>-<commit-prefix>.tar.gz` and include `RELEASE-METADATA.json` with version and full commit SHA. A sibling `.build-info.json` records the UTC packaging timestamp and archive checksum; `.sha256` independently verifies the exact archive. A local bundle without a source commit is named by version and records a null commit SHA. Pull-request/main builds use the package version; a `v<semver>` tag uses that tagged version. GitHub Actions retains the package artifact for 90 days.
+[GitHub Actions](.github/workflows/ci.yml) runs on pull requests, pushes to `main`, version tags, and manual requests. The required checks cover frontend tests and builds, backend migrations and tests, repository hygiene, dependency audits, browser journeys, and release packaging. Backend tests must meet a 90% combined line and branch coverage threshold.
 
-The bundle contains a Node.js 22 standalone frontend and the FastAPI source, pinned backend runtime lockfile, and versioned migrations. The frontend reads `API_BASE_URL` from the frontend server's runtime environment through `/api/runtime-config`; the value must be an origin such as `https://api.example.com`, without credentials or a path. Backend runtime configuration uses `DATABASE_URL`, `WEB_ORIGIN`, `SESSION_TTL_MINUTES`, `COOKIE_SECURE`, `APP_ENV`, and `AUTH_THROTTLE_SECRET`. See the release guide for MFA prerequisites. Supply secrets through the chosen deployment platform's secret manager, never through the bundle or repository. Configure a least-privileged database runtime role separately from the migration role, TLS, backups, readiness/monitoring, and operator-owned RTO/RPO before production use.
+Each successful release job verifies the archive checksum and rehearses database recovery before uploading the versioned application, build metadata, checksum, software bill of materials, and recovery report. The bundle contains the standalone Next.js server, FastAPI source, runtime lockfile, and migrations.
 
-Deployment and rollback runbook: [docs/release/RELEASE_README.md](docs/release/RELEASE_README.md). A deployment owner must select and configure the hosting target and protected environments before any deployment workflow can be added. Do not apply `Database/schema_optional_trading.sql`; Release 1 has no broker execution capability.
+**Production deployment is a separate step.** Hosting, protected environments, secret management, TLS, database roles, backups, monitoring, and recovery objectives require operator configuration. Review the [release runbook](docs/release/RELEASE_README.md) and [readiness assessment](docs/release/phase-8-readiness.md) before activation.
 
+## Documentation
 
-Requirements and story traceability: [matrix](docs/requirements/traceability-matrix.md), [SRS addendum](docs/requirements/srs-addendum.md), [requirement register](docs/requirements/traceability-requirements.csv), and [story register](docs/requirements/traceability-stories.csv).
+| Location | Contents |
+| --- | --- |
+| [apps/web](apps/web) | Next.js dashboard, runtime configuration, and Playwright suites |
+| [apps/api](apps/api) | FastAPI routes, worker, migrations, and backend tests |
+| [scripts](scripts) | Database bootstrap, verification, packaging, and recovery tools |
+| [Architecture](docs/architecture/README.md) | Components, API contracts, and design decisions |
+| [Component phases](docs/requirements/component-phases.md) · [Implementation plan](docs/requirements/implementation-plan.md) | Delivery sequence, implemented capabilities, and open work |
+| [Traceability matrix](docs/requirements/traceability-matrix.md) · [SRS addendum](docs/requirements/srs-addendum.md) | Requirement coverage and scope decisions |
+| [Changelog](CHANGELOG.md) · [Defect registry](docs/release/DEFECT_REGISTRY.md) | Release history and known issues |
 
-Follow the [component phases](docs/requirements/component-phases.md) and [capability inventory](docs/requirements/implementation-plan.md). See [indexing and evidence evaluation](docs/architecture/document-indexing.md) for the background worker and hybrid search. The [dashboard layout contract](docs/architecture/dashboard-layout.md) describes saved metrics and conflict handling.
+## Contributing
 
-[Market explorer and ingestion](docs/architecture/market-explorer.md) covers snapshot verification and filtered exports.
-
-[Local sample market data and watchlists](docs/architecture/market-watchlists.md) includes the optional synthetic import command. A new database starts without prices.
-
-[Indicators, comparisons and portfolio valuations](docs/architecture/analytics.md) use the extended demo. Rerun the sample importer after upgrading an older two-day installation.
-
-[Activity imports and saved stress tests](docs/architecture/portfolio-risk.md) include a reproducible USD example.
-
-[Portfolio performance and transaction history](docs/architecture/analytics.md#performance-and-transaction-history) includes a reproducible two-day example and calculation assumptions.
-
-Open Performance for [period analysis and CSV](docs/architecture/analytics.md#period-analysis-and-csv). Open Documents for the [private document and research library](docs/architecture/text-library.md). Use synthetic samples only. PDF extraction requires isolated Poppler. Vector search requires optional pgvector and a local embedding model. Uploads are disabled in production.
-
-[Private reports and account controls](docs/architecture/report-controls.md) covers risk reports, rendering, notification preferences and reviewed profile downloads.
-
-[Analyst collections and calculations](docs/architecture/analyst.md) covers private evidence filters, verified market results and issue feedback.
-
-See [Research conversations and evidence briefs](docs/architecture/research-conversations.md) for setup, source visibility, streaming and text downloads.
-
-[Strategy library](docs/architecture/strategy-library.md) covers version publication, paper balances, walk-forward evaluation and scheduled signals.
-
-[Historical simulations](docs/architecture/backtests.md) covers simulation costs, fill timing, run comparisons, holdout validation, JSON downloads and API.
-
-[Screening and signal history](docs/architecture/screening.md) covers saved filters, ranked results, base strategy evaluation and acknowledgement.
-
-[Screen alerts and scheduled scans](docs/architecture/alerts.md) covers worker operation, threshold rules and the Overview inbox.
-
-[Watchlist workflows](docs/architecture/workflows.md) covers creation, test previews, publishing and restoring versions, scoped notifications and execution monitoring.
+Use a short-lived branch and open a pull request with the change scope, relevant issue reference, test results, and known limitations. Request review and wait for the required checks. Keep the source documents in `Dcos/`, `Component_diagrams/`, and `Database/` read-only. Record decisions in `conversation.txt` and implementation evidence in `IMPLEMENTATION_STATUS.txt`.
